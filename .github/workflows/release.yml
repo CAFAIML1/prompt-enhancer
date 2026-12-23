@@ -22,7 +22,7 @@ jobs:
       - name: Install build dependencies
         run: pip install -r requirements.txt "pyinstaller>=6.0"
       - name: Generate icon
-        run: python build_icon.py
+        run: python scripts/build_icon.py
       - name: Build executable with PyInstaller
         run: |
           python -m PyInstaller --noconfirm --clean --onefile --windowed `
