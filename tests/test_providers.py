@@ -1,5 +1,6 @@
 """Offline tests for LLM provider routing, retries, fallbacks, and URL validation."""
 
+import io
 import urllib.error
 from unittest.mock import patch
 
@@ -147,3 +148,21 @@ def test_all_four_providers_payloads_and_headers():
     assert captured[3][0] == "http://localhost:11434/v1/chat/completions"
     assert captured[4][1] == {"Authorization": "Bearer rk"}
     assert captured[4][0] == "https://openrouter.ai/api/v1/chat/completions"
+
+
+def test_http_error_does_not_leak_api_key():
+    secret = "super-secret-api-key-value"
+    err = urllib.error.HTTPError(
+        url="https://api.openai.com/v1/chat/completions",
+        code=401,
+        msg="Unauthorized",
+        hdrs=None,
+        fp=io.BytesIO(b'{"error": {"message": "Incorrect API key provided."}}'),
+    )
+    with (
+        patch.object(providers.urllib.request, "urlopen", side_effect=err),
+        pytest.raises(providers.ProviderError) as exc_info,
+    ):
+        providers._call_openai(secret, "gpt-4o-mini", "sys", "src", 0.3, 5)
+    assert exc_info.value.code == 401
+    assert secret not in str(exc_info.value)
