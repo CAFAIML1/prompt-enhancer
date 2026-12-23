@@ -307,6 +307,7 @@ def _enhance_with_provider(
     timeout_sec: float,
     retries_per_model: int,
     on_status: Callable[[str], None] | None = None,
+    mode: str = "auto",
 ) -> tuple[str, str]:
     if provider_id not in _CALLERS:
         raise ProviderError(f"Unknown provider: {provider_id}")
@@ -324,7 +325,7 @@ def _enhance_with_provider(
         raise ProviderError(f"No model configured for {meta['name']}.")
 
     base_url = str(pcfg.get("base_url", "") or "").strip()
-    system_prompt = build_system_prompt(reply_language)
+    system_prompt = build_system_prompt(reply_language, mode=mode)
     caller = _CALLERS[provider_id]
     tries = max(1, int(retries_per_model))
 
@@ -359,6 +360,7 @@ def enhance_prompt(
     source: str,
     reply_language: str,
     on_status: Callable[[str], None] | None = None,
+    mode: str | None = None,
 ) -> tuple[str, str]:
     """Rewrite a rough UA/RU task description into a structured English prompt.
 
@@ -366,6 +368,7 @@ def enhance_prompt(
     """
     provider_id = cfg.get("active_provider", "gemini")
     pcfg = cfg.get("providers", {}).get(provider_id, {})
+    prompt_mode = mode if mode is not None else str(cfg.get("prompt_mode", "auto"))
     return _enhance_with_provider(
         provider_id=provider_id,
         pcfg=pcfg,
@@ -375,6 +378,7 @@ def enhance_prompt(
         timeout_sec=float(cfg.get("timeout_sec", 20)),
         retries_per_model=int(cfg.get("retries_per_model", 2)),
         on_status=on_status,
+        mode=prompt_mode,
     )
 
 

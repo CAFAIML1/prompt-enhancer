@@ -48,9 +48,10 @@ def main() -> int:
     app.setStyleSheet(get_stylesheet("dark"))
     win = MainWindow(default_config())
     win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
-    win.resize(860, 620)
+    win.resize(940, 620)
     win.src_edit.setPlainText(DEMO_SOURCE)
     win.out_edit.setPlainText(DEMO_OUTPUT)
+    win._record_history("auto", "gemini-flash-lite-latest", DEMO_SOURCE, DEMO_OUTPUT)
     win.set_status(
         "Done in 0.9s (gemini-flash-lite-latest). Edit if needed, then Ctrl+Shift+Enter.",
         "success",

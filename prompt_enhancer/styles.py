@@ -272,6 +272,18 @@ QMenu::separator {
     background-color: #262c3a;
     margin: 4px 8px;
 }
+
+QProgressBar#progressBar {
+    background-color: #171b24;
+    border: none;
+    border-radius: 2px;
+    max-height: 3px;
+}
+
+QProgressBar#progressBar::chunk {
+    background-color: #4c7dff;
+    border-radius: 2px;
+}
 """
 
 LIGHT_QSS = """
@@ -525,6 +537,18 @@ QMenu::separator {
     height: 1px;
     background-color: #e5e9f2;
     margin: 4px 8px;
+}
+
+QProgressBar#progressBar {
+    background-color: #e3e8f2;
+    border: none;
+    border-radius: 2px;
+    max-height: 3px;
+}
+
+QProgressBar#progressBar::chunk {
+    background-color: #3b6cff;
+    border-radius: 2px;
 }
 """
 

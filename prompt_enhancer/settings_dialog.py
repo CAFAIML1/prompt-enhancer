@@ -199,6 +199,18 @@ class SettingsDialog(QDialog):
 
         layout.addLayout(form)
 
+        self.preserve_clipboard_check = QCheckBox(
+            "Preserve original clipboard when grabbing selected text"
+        )
+        self.preserve_clipboard_check.setChecked(bool(self._cfg.get("preserve_clipboard", True)))
+        layout.addWidget(self.preserve_clipboard_check)
+
+        self.secret_guard_check = QCheckBox(
+            "Warn before sending API keys or tokens to cloud providers"
+        )
+        self.secret_guard_check.setChecked(bool(self._cfg.get("secret_guard", True)))
+        layout.addWidget(self.secret_guard_check)
+
         self.autostart_check = QCheckBox("Start automatically with Windows (in system tray)")
         self.autostart_check.setChecked(is_autostart_enabled())
         layout.addWidget(self.autostart_check)
@@ -316,6 +328,8 @@ class SettingsDialog(QDialog):
         self._cfg["temperature"] = float(self.temp_spin.value())
         self._cfg["timeout_sec"] = int(self.timeout_spin.value())
         self._cfg["retries_per_model"] = int(self.retries_spin.value())
+        self._cfg["preserve_clipboard"] = self.preserve_clipboard_check.isChecked()
+        self._cfg["secret_guard"] = self.secret_guard_check.isChecked()
         self.accept()
 
     def done(self, result: int) -> None:

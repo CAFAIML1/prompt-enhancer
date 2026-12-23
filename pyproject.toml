@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prompt-enhancer"
-version = "2.0.0"
+version = "2.1.0"
 description = "Windows desktop utility that turns rough Ukrainian/Russian tasks into structured English prompts for AI coding agents."
 readme = "README.md"
 license = { text = "MIT" }

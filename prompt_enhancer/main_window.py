@@ -1,8 +1,11 @@
 """Main desktop window for Prompt Enhancer."""
 
+from __future__ import annotations
+
 import copy
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Signal
@@ -14,8 +17,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSplitter,
     QVBoxLayout,
@@ -24,7 +29,9 @@ from PySide6.QtWidgets import (
 
 from .config import APP_NAME, effective_api_key, save_config, set_autostart
 from .icons import create_app_icon
+from .prompts import PROMPT_MODES
 from .providers import PROVIDER_META, enhance_prompt
+from .security import detect_secrets, is_local_provider, redact_secrets
 from .settings_dialog import REPLY_LANGUAGES, SettingsDialog
 from .styles import get_stylesheet
 from .win32_hotkey import (
@@ -36,17 +43,29 @@ from .win32_hotkey import (
     window_class,
 )
 
+MAX_HISTORY_ITEMS = 20
+
 
 class EnhanceWorker(QThread):
-    status_changed = Signal(int, str)
-    finished_result = Signal(int, str, str, str, float)
+    """Background worker calling the configured LLM provider."""
 
-    def __init__(self, rid: int, cfg: dict[str, Any], source: str, reply_language: str):
+    status_changed = Signal(int, str)
+    finished_result = Signal(int, str, str, str, float, str, str)
+
+    def __init__(
+        self,
+        rid: int,
+        cfg: dict[str, Any],
+        source: str,
+        reply_language: str,
+        mode: str,
+    ):
         super().__init__()
         self.rid = rid
         self.cfg = copy.deepcopy(cfg)
         self.source = source
         self.reply_language = reply_language
+        self.mode = mode
 
     def run(self) -> None:
         started = time.monotonic()
@@ -56,15 +75,18 @@ class EnhanceWorker(QThread):
                 self.source,
                 self.reply_language,
                 on_status=lambda msg: self.status_changed.emit(self.rid, msg),
+                mode=self.mode,
             )
             err = ""
         except Exception as e:  # noqa: BLE001
             text, model_used, err = "", "", str(e)
         elapsed = time.monotonic() - started
-        self.finished_result.emit(self.rid, text, err, model_used, elapsed)
+        self.finished_result.emit(self.rid, text, err, model_used, elapsed, self.source, self.mode)
 
 
 class MainWindow(QMainWindow):
+    """Primary desktop window with source/result editors, modes, history, and progress UI."""
+
     def __init__(
         self,
         cfg: dict[str, Any],
@@ -78,14 +100,22 @@ class MainWindow(QMainWindow):
         self._get_hotkey_vk = get_hotkey_vk
         self._on_hotkey_updated = on_hotkey_updated
         self._request_id = 0
+        self._enhancing = False
+        self._request_started = 0.0
+        self._base_status = ""
         self._prev_hwnd = 0
         self._quitting = False
         self._threads: set[QThread] = set()
+        self._history: list[dict[str, str]] = []
+
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(500)
+        self._elapsed_timer.timeout.connect(self._update_elapsed_status)
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(create_app_icon())
-        self.resize(860, 660)
-        self.setMinimumSize(600, 480)
+        self.resize(940, 660)
+        self.setMinimumSize(760, 480)
 
         self._build_ui()
         self._update_provider_pill()
@@ -103,7 +133,7 @@ class MainWindow(QMainWindow):
 
         # Header bar
         header = QHBoxLayout()
-        header.setSpacing(10)
+        header.setSpacing(8)
 
         title = QLabel(APP_NAME)
         title.setObjectName("appTitle")
@@ -113,10 +143,24 @@ class MainWindow(QMainWindow):
         self.provider_pill.setObjectName("pillButton")
         self.provider_pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.provider_pill.setToolTip("Click to change provider or model")
+        self.provider_pill.setMinimumWidth(240)
         self.provider_pill.clicked.connect(self.open_settings)
         header.addWidget(self.provider_pill)
 
         header.addStretch(1)
+
+        mode_label = QLabel("Mode:")
+        mode_label.setObjectName("mutedLabel")
+        header.addWidget(mode_label)
+
+        self.mode_combo = QComboBox()
+        for mode_id, mode_name in PROMPT_MODES.items():
+            self.mode_combo.addItem(mode_name, mode_id)
+        midx = self.mode_combo.findData(self.cfg.get("prompt_mode", "auto"))
+        if midx >= 0:
+            self.mode_combo.setCurrentIndex(midx)
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        header.addWidget(self.mode_combo)
 
         reply_label = QLabel("Reply:")
         reply_label.setObjectName("mutedLabel")
@@ -129,6 +173,12 @@ class MainWindow(QMainWindow):
         if idx >= 0:
             self.reply_combo.setCurrentIndex(idx)
         header.addWidget(self.reply_combo)
+
+        self.history_btn = QPushButton("History")
+        self.history_btn.setEnabled(False)
+        self.history_btn.setToolTip("Recent session rewrites (in-memory only)")
+        self.history_btn.clicked.connect(self._show_history_menu)
+        header.addWidget(self.history_btn)
 
         self.settings_btn = QPushButton("Settings")
         self.settings_btn.setToolTip("Settings (Ctrl+,)")
@@ -185,13 +235,20 @@ class MainWindow(QMainWindow):
         action_row.setSpacing(10)
         self.enhance_btn = QPushButton("Enhance  (Ctrl+Enter)")
         self.enhance_btn.setObjectName("primaryButton")
-        self.enhance_btn.clicked.connect(self.start_enhance)
+        self.enhance_btn.clicked.connect(self._on_enhance_clicked)
         action_row.addWidget(self.enhance_btn)
 
         self.status_label = QLabel("Ready. Press Ctrl+Enter to enhance.")
         self.status_label.setObjectName("statusLabel")
         action_row.addWidget(self.status_label, 1)
         src_layout.addLayout(action_row)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("progressBar")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.hide()
+        src_layout.addWidget(self.progress_bar)
 
         splitter.addWidget(src_box)
 
@@ -250,7 +307,7 @@ class MainWindow(QMainWindow):
         root.addLayout(bottom)
 
     # ----- event handling -----
-    def eventFilter(self, obj, event):
+    def eventFilter(self, obj, event):  # noqa: N802
         if event.type() == QEvent.Type.KeyPress and obj in (self.src_edit, self.out_edit):
             mods = event.modifiers()
             key = event.key()
@@ -264,7 +321,7 @@ class MainWindow(QMainWindow):
                 return True
         return super().eventFilter(obj, event)
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event) -> None:  # noqa: N802
         if self._quitting:
             self._wait_threads()
             event.accept()
@@ -273,6 +330,7 @@ class MainWindow(QMainWindow):
         self.hide()
 
     def _wait_threads(self) -> None:
+        self._elapsed_timer.stop()
         for thread in list(self._threads):
             if thread.isRunning():
                 thread.quit()
@@ -280,10 +338,12 @@ class MainWindow(QMainWindow):
 
     # ----- public actions -----
     def show_warning(self, message: str) -> None:
+        """Display a dismissible warning banner at the top of the window."""
         self.warning_label.setText(message)
         self.warning_banner.show()
 
     def show_and_focus(self, focus_output: bool = False) -> None:
+        """Show the window and bring it to the foreground."""
         if self.isMinimized():
             self.showNormal()
         else:
@@ -297,12 +357,15 @@ class MainWindow(QMainWindow):
             self.src_edit.setFocus()
 
     def hide_to_tray(self) -> None:
+        """Hide the window while keeping the app running in the system tray."""
         self.hide()
 
     def mark_quitting(self) -> None:
+        """Allow the window to close permanently instead of hiding to tray."""
         self._quitting = True
 
     def on_hotkey_triggered(self) -> None:
+        """Grab selected text (non-terminals), preserve clipboard, and enhance."""
         prev = get_foreground_window()
         own_hwnd = int(self.winId())
         selected = ""
@@ -311,7 +374,10 @@ class MainWindow(QMainWindow):
             self._prev_hwnd = prev
             if window_class(prev) not in CONSOLE_CLASSES:
                 vk = self._get_hotkey_vk() if self._get_hotkey_vk else None
-                selected = grab_selection_text(QApplication.clipboard(), vk)
+                preserve = bool(self.cfg.get("preserve_clipboard", True))
+                selected = grab_selection_text(
+                    QApplication.clipboard(), vk, preserve_clipboard=preserve
+                )
 
         self.show_and_focus(focus_output=False)
         if selected.strip():
@@ -321,7 +387,51 @@ class MainWindow(QMainWindow):
         else:
             self.set_status("Type or paste your task, then press Ctrl+Enter.", "")
 
+    def _on_enhance_clicked(self) -> None:
+        if self._enhancing:
+            self.cancel_enhance()
+        else:
+            self.start_enhance()
+
+    def _on_mode_changed(self) -> None:
+        mode = self.mode_combo.currentData()
+        if mode in PROMPT_MODES:
+            self.cfg["prompt_mode"] = mode
+
+    def _check_secret_guard(self, source: str) -> str | None:
+        """Warn if secrets are detected before sending to a cloud provider."""
+        if not self.cfg.get("secret_guard", True) or is_local_provider(self.cfg):
+            return source
+        found = detect_secrets(source)
+        if not found:
+            return source
+
+        labels = ", ".join(found)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Potential secret detected")
+        box.setText(
+            f"Detected possible sensitive data: <b>{labels}</b>.<br>"
+            "Sending this to a cloud LLM provider could expose it."
+        )
+        redact_btn = box.addButton("Redact && Send", QMessageBox.ButtonRole.AcceptRole)
+        send_btn = box.addButton("Send anyway", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(redact_btn)
+        box.exec()
+
+        clicked = box.clickedButton()
+        if clicked == redact_btn:
+            cleaned = redact_secrets(source)
+            self.src_edit.setPlainText(cleaned)
+            return cleaned
+        if clicked == send_btn:
+            return source
+        self.set_status("Cancelled — secret not sent.", "")
+        return None
+
     def start_enhance(self) -> None:
+        """Validate input, run Secret Guard, and start an async enhance request."""
         source = self.src_edit.toPlainText().strip()
         if not source:
             self.set_status("Source text is empty.", "error")
@@ -335,36 +445,76 @@ class MainWindow(QMainWindow):
             self.open_settings()
             return
 
+        checked_source = self._check_secret_guard(source)
+        if checked_source is None:
+            return
+        source = checked_source
+
         self._request_id += 1
         rid = self._request_id
         reply_val = self.reply_combo.currentText()
         reply_lang = "" if reply_val == "none" else reply_val
+        mode = self.mode_combo.currentData() or "auto"
 
         self.out_edit.clear()
-        self.enhance_btn.setEnabled(False)
-        self.set_status(f"Enhancing via {meta['name']}...", "busy")
+        self._enhancing = True
+        self._request_started = time.monotonic()
+        self._base_status = f"Enhancing via {meta['name']}..."
+        self.enhance_btn.setText("Cancel")
+        self.progress_bar.show()
+        self.set_status(self._base_status, "busy")
+        self._elapsed_timer.start()
 
-        worker = EnhanceWorker(rid, self.cfg, source, reply_lang)
+        worker = EnhanceWorker(rid, self.cfg, source, reply_lang, mode)
         self._threads.add(worker)
         worker.status_changed.connect(self._on_worker_status)
         worker.finished_result.connect(self._on_worker_finished)
         worker.finished.connect(lambda w=worker: self._cleanup_worker(w))
         worker.start()
 
+    def cancel_enhance(self) -> None:
+        """Cancel waiting for the active request and reset UI state."""
+        if not self._enhancing:
+            return
+        self._request_id += 1
+        self._set_idle_ui()
+        self.set_status("Cancelled.", "")
+
+    def _set_idle_ui(self) -> None:
+        self._enhancing = False
+        self._elapsed_timer.stop()
+        self.progress_bar.hide()
+        self.enhance_btn.setText("Enhance  (Ctrl+Enter)")
+        self.enhance_btn.setEnabled(True)
+
+    def _update_elapsed_status(self) -> None:
+        if not self._enhancing:
+            return
+        elapsed = time.monotonic() - self._request_started
+        self.set_status(f"{self._base_status} ({elapsed:.1f}s)", "busy")
+
     def _cleanup_worker(self, worker: QThread) -> None:
         self._threads.discard(worker)
         worker.deleteLater()
 
     def _on_worker_status(self, rid: int, message: str) -> None:
-        if rid == self._request_id:
-            self.set_status(message, "busy")
+        if rid == self._request_id and self._enhancing:
+            self._base_status = message
+            self._update_elapsed_status()
 
     def _on_worker_finished(
-        self, rid: int, text: str, err: str, model_used: str, elapsed: float
+        self,
+        rid: int,
+        text: str,
+        err: str,
+        model_used: str,
+        elapsed: float,
+        source: str,
+        mode: str,
     ) -> None:
         if rid != self._request_id:
             return
-        self.enhance_btn.setEnabled(True)
+        self._set_idle_ui()
         if err:
             self.set_status("Error — see output area.", "error")
             self.out_edit.setPlainText(err)
@@ -372,12 +522,54 @@ class MainWindow(QMainWindow):
 
         self.out_edit.setPlainText(text)
         self.out_edit.setFocus()
+        self._record_history(mode, model_used, source, text)
         self.set_status(
             f"Done in {elapsed:.1f}s ({model_used}). Edit if needed, then Ctrl+Shift+Enter.",
             "success",
         )
 
+    # ----- in-memory session history -----
+    def _record_history(self, mode: str, model: str, source: str, output: str) -> None:
+        entry = {
+            "time": datetime.now().strftime("%H:%M"),
+            "mode": PROMPT_MODES.get(mode, mode),
+            "model": model,
+            "source": source,
+            "output": output,
+        }
+        self._history.insert(0, entry)
+        del self._history[MAX_HISTORY_ITEMS:]
+        self.history_btn.setEnabled(True)
+
+    def _restore_history_item(self, entry: dict[str, str]) -> None:
+        self.src_edit.setPlainText(entry["source"])
+        self.out_edit.setPlainText(entry["output"])
+        self.set_status(
+            f"Restored from {entry['time']} ({entry['mode']} · {entry['model']}).",
+            "",
+        )
+
+    def _show_history_menu(self) -> None:
+        menu = QMenu(self)
+        for entry in self._history:
+            snippet = " ".join(entry["source"].split())
+            if len(snippet) > 48:
+                snippet = snippet[:45] + "..."
+            label = f"{entry['time']}  ·  {entry['mode']}  ·  {snippet}"
+            action = menu.addAction(label)
+            action.triggered.connect(lambda _checked=False, e=entry: self._restore_history_item(e))
+        menu.addSeparator()
+        clear_action = menu.addAction("Clear session history")
+        clear_action.triggered.connect(self._clear_history)
+        menu.exec(self.history_btn.mapToGlobal(self.history_btn.rect().bottomLeft()))
+
+    def _clear_history(self) -> None:
+        self._history.clear()
+        self.history_btn.setEnabled(False)
+        self.set_status("Session history cleared.", "")
+
     def copy_only(self) -> None:
+        """Copy the enhanced prompt to clipboard without closing."""
         text = self.out_edit.toPlainText().strip()
         if not text:
             self.set_status("Nothing to copy.", "error")
@@ -388,6 +580,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(1400, lambda: self.copy_btn.setText("Copy"))
 
     def copy_and_close(self) -> None:
+        """Copy the enhanced prompt, hide the window, and restore previous focus."""
         text = self.out_edit.toPlainText().strip()
         if not text:
             self.set_status("Nothing to copy.", "error")
@@ -398,6 +591,7 @@ class MainWindow(QMainWindow):
             bring_to_foreground(self._prev_hwnd)
 
     def open_settings(self) -> None:
+        """Open the Settings dialog and apply any saved changes."""
         dlg = SettingsDialog(self.cfg, self)
         if dlg.exec() != SettingsDialog.DialogCode.Accepted:
             return
@@ -458,6 +652,7 @@ class MainWindow(QMainWindow):
         self.out_stats.setText(f"{words} words · {len(text)} chars")
 
     def set_status(self, text: str, state: str = "") -> None:
+        """Update the status bar text and semantic state color."""
         self.status_label.setText(text)
         self.status_label.setProperty("state", state)
         self.status_label.style().unpolish(self.status_label)

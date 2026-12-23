@@ -33,7 +33,12 @@
 ## Features
 
 - **Native Desktop GUI (`PySide6 / Qt 6`)** with **Dark** (default) and **Light** themes
-- **Global Hotkey (`Ctrl+Alt+E`)** that grabs selected text from any non-terminal app (skips Windows Terminal, `cmd`, PowerShell, and `mintty` so `Ctrl+C` never kills running commands)
+- **Global Hotkey (`Ctrl+Alt+E`)** with **sleep/wake auto-recovery** (`WM_POWERBROADCAST`) that grabs selected text from non-terminal apps (skips Windows Terminal, `cmd`, PowerShell, and `mintty`)
+- **Silent Clipboard Preservation:** automatically saves and restores your existing clipboard (`text`, `HTML`, `URLs`, `images`) after grabbing selected text
+- **Secret Guard:** detects API keys, private keys, GitHub tokens, AWS keys, and JWTs before sending to cloud providers, offering one-click **Redact & Send** (automatically skipped for local `localhost` / `127.0.0.1` models)
+- **Prompt Modes:** switch between **Auto**, **Coding Agent**, **Translate Only**, and **Concise** right in the header
+- **Live Feedback & Cancel:** indeterminate progress bar, elapsed timer, and one-click **Cancel** so you never wonder if the app froze
+- **In-Memory Session History:** restore any of your last 20 rewrites from the `History` menu (never saved to disk)
 - **System Tray Icon** with `Open`, `Settings...`, and `Quit` menu + single-instance IPC (`QLocalServer`)
 - **Modular LLM Providers** (pure Python stdlib `urllib` — no heavy SDK bloat):
   - **Gemini** (default, fast `gemini-flash-lite-latest` with free tier available)
@@ -132,6 +137,7 @@ prompt-enhancer/
 │   ├── main_window.py          # Main editor window & async EnhanceWorker
 │   ├── prompts.py              # System prompt templates & cleanup helpers
 │   ├── providers.py            # Gemini, OpenAI, Anthropic, OpenAI-compatible
+│   ├── security.py             # Secret Guard detection, redaction & local check
 │   ├── settings_dialog.py      # 2-tab Settings UI + connection tester
 │   ├── styles.py               # Dark & Light QSS stylesheets
 │   └── win32_hotkey.py         # Win32 hotkey, selection grabber & focus helpers

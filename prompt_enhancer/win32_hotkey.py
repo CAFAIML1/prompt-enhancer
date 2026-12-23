@@ -1,4 +1,4 @@
-"""Win32 global hotkey registration, selection grabber, and focus helpers.
+"""Win32 global hotkey registration, sleep/wake recovery, clipboard preservation, and focus helpers.
 
 On non-Windows platforms, Win32-specific calls degrade safely to no-ops so the
 package can still be imported and tested in cross-platform CI environments.
@@ -13,10 +13,15 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QAbstractNativeEventFilter
+from PySide6.QtCore import QAbstractNativeEventFilter, QMimeData
 
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x1, 0x2, 0x4, 0x8, 0x4000
 WM_HOTKEY = 0x0312
+WM_POWERBROADCAST = 0x0218
+PBT_APMRESUMESUSPEND = 0x0007
+PBT_APMRESUMEAUTOMATIC = 0x0012
+_RESUME_EVENTS = {PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC}
+
 VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN = 0x10, 0x11, 0x12, 0x5B, 0x5C
 VK_C = 0x43
 KEYEVENTF_KEYUP = 0x2
@@ -149,27 +154,84 @@ def send_ctrl_c() -> None:
     user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, None)
 
 
-def grab_selection_text(app_clipboard: Any, extra_vk: int | None, timeout: float = 0.55) -> str:
-    """Copy the current selection from the foreground window and return its text."""
+def snapshot_clipboard(app_clipboard: Any) -> dict[str, Any] | None:
+    """Deep-copy supported clipboard formats into memory for later restoration."""
+    try:
+        mime = app_clipboard.mimeData()
+        if mime is None:
+            return None
+        snap: dict[str, Any] = {}
+        if mime.hasText():
+            snap["text"] = str(mime.text())
+        if mime.hasHtml():
+            snap["html"] = str(mime.html())
+        if mime.hasUrls():
+            snap["urls"] = list(mime.urls())
+        if mime.hasImage():
+            image = app_clipboard.image()
+            if image is not None and not image.isNull():
+                snap["image"] = image.copy()
+        return snap or None
+    except (AttributeError, RuntimeError):
+        return None
+
+
+def restore_clipboard(app_clipboard: Any, snapshot: dict[str, Any] | None) -> None:
+    """Restore a clipboard snapshot captured with :func:`snapshot_clipboard`."""
+    if not snapshot:
+        return
+    try:
+        mime = QMimeData()
+        if "text" in snapshot:
+            mime.setText(snapshot["text"])
+        if "html" in snapshot:
+            mime.setHtml(snapshot["html"])
+        if "urls" in snapshot:
+            mime.setUrls(snapshot["urls"])
+        if "image" in snapshot:
+            mime.setImageData(snapshot["image"])
+        app_clipboard.setMimeData(mime)
+    except (AttributeError, RuntimeError):
+        pass
+
+
+def grab_selection_text(
+    app_clipboard: Any,
+    extra_vk: int | None,
+    timeout: float = 0.55,
+    preserve_clipboard: bool = True,
+) -> str:
+    """Copy the current selection from the foreground window and return its text.
+
+    When ``preserve_clipboard`` is True, the user's previous clipboard contents
+    are saved before ``Ctrl+C`` and restored immediately after reading.
+    """
     if user32 is None:
         return ""
+    previous = snapshot_clipboard(app_clipboard) if preserve_clipboard else None
     wait_modifiers_released(extra_vk)
     before = user32.GetClipboardSequenceNumber()
     send_ctrl_c()
     end = time.time() + timeout
+    captured = ""
+    changed = False
     while time.time() < end:
         if user32.GetClipboardSequenceNumber() != before:
+            changed = True
             time.sleep(0.05)
             try:
-                return app_clipboard.text() or ""
+                captured = app_clipboard.text() or ""
             except RuntimeError:
-                return ""
+                captured = ""
+            break
         time.sleep(0.02)
-    return ""
+    if changed and preserve_clipboard and previous is not None:
+        restore_clipboard(app_clipboard, previous)
+    return captured
 
 
 class GlobalHotkeyFilter(QAbstractNativeEventFilter):
-    """Qt native event filter dispatching Win32 ``WM_HOTKEY`` messages."""
+    """Qt native event filter dispatching Win32 ``WM_HOTKEY`` and wake recovery."""
 
     def __init__(self, hwnd: int, callback: Callable[[], None], hotkey_id: int = 1):
         super().__init__()
@@ -223,8 +285,15 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
         self.vk = None
         self.current_spec = ""
 
+    def reregister(self) -> bool:
+        """Re-register the active hotkey (used after Windows sleep/wake)."""
+        if not self.current_spec:
+            return False
+        ok, _err = self.register(self.current_spec)
+        return ok
+
     def nativeEventFilter(self, eventType: Any, message: Any) -> tuple[bool, int]:  # noqa: N802
-        """Dispatch matching ``WM_HOTKEY`` events to the registered callback."""
+        """Dispatch matching ``WM_HOTKEY`` events and recover hotkeys on resume."""
         if user32 is None or wintypes is None:
             return False, 0
         try:
@@ -233,6 +302,8 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
                 if msg.message == WM_HOTKEY and msg.wParam == self.hotkey_id:
                     self.callback()
                     return True, 0
+                if msg.message == WM_POWERBROADCAST and msg.wParam in _RESUME_EVENTS:
+                    self.reregister()
         except (TypeError, ValueError, OSError):
             pass
         return False, 0
