@@ -50,6 +50,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "active_provider": "gemini",
     "hotkey": "ctrl+alt+e",
     "reply_language": "auto",
+    "prompt_mode": "auto",
+    "preserve_clipboard": True,
+    "secret_guard": True,
     "temperature": 0.3,
     "timeout_sec": 20,
     "retries_per_model": 2,
@@ -156,6 +159,10 @@ def _merge_v2(raw: dict[str, Any]) -> dict[str, Any]:
         cfg["active_provider"] = "gemini"
     if cfg.get("theme") not in ("dark", "light"):
         cfg["theme"] = "dark"
+    if cfg.get("prompt_mode") not in ("auto", "coding", "translate", "concise"):
+        cfg["prompt_mode"] = "auto"
+    cfg["preserve_clipboard"] = bool(cfg.get("preserve_clipboard", True))
+    cfg["secret_guard"] = bool(cfg.get("secret_guard", True))
     return _clamp_settings(cfg)
 
 
