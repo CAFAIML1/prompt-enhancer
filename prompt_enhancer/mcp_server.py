@@ -22,7 +22,10 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05",)
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
 _MODE_DESCRIPTIONS: dict[str, str] = {
-    "auto": "Adaptive structure: short plain prompt for simple requests, Markdown sections for complex ones.",
+    "auto": (
+        "Adaptive structure: short plain prompt for simple requests, "
+        "Markdown sections for complex ones."
+    ),
     "coding": "Tailored for AI coding agents (Goal, Context, Constraints, Acceptance criteria).",
     "translate": "Faithful technical English translation without adding headings or restructuring.",
     "concise": "Minimal-token imperative English prompt for maximum token savings.",
@@ -57,7 +60,9 @@ _TOOLS: list[dict[str, Any]] = [
                 "provider": {
                     "type": "string",
                     "enum": list(PROVIDER_META.keys()),
-                    "description": "Optional provider override (defaults to active configured provider).",
+                    "description": (
+                        "Optional provider override (defaults to active configured provider)."
+                    ),
                 },
                 "redact_secrets": {
                     "type": "boolean",
@@ -177,9 +182,11 @@ class McpServer:
         self._config_loader = config_loader
 
     def handle_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
-        """Process a single JSON-RPC 2.0 message and return a response (or None for notifications)."""
+        """Handle a single JSON-RPC 2.0 message (returns None for notifications)."""
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
-            return _jsonrpc_error(message.get("id") if isinstance(message, dict) else None, -32600, "Invalid Request")
+            return _jsonrpc_error(
+                message.get("id") if isinstance(message, dict) else None, -32600, "Invalid Request"
+            )
 
         method = message.get("method")
         has_id = "id" in message
@@ -193,7 +200,9 @@ class McpServer:
         if method == "initialize":
             client_ver = str(params.get("protocolVersion", DEFAULT_PROTOCOL_VERSION))
             negotiated = (
-                client_ver if client_ver in SUPPORTED_PROTOCOL_VERSIONS else DEFAULT_PROTOCOL_VERSION
+                client_ver
+                if client_ver in SUPPORTED_PROTOCOL_VERSIONS
+                else DEFAULT_PROTOCOL_VERSION
             )
             return _jsonrpc_result(
                 req_id,
@@ -233,7 +242,9 @@ class McpServer:
                         },
                         {
                             "name": "reply_language",
-                            "description": "Reply language (auto, Ukrainian, Russian, English, none)",
+                            "description": (
+                                "Reply language (auto, Ukrainian, Russian, English, none)"
+                            ),
                             "required": False,
                         },
                     ],
@@ -286,11 +297,15 @@ class McpServer:
     def _tool_enhance_prompt(self, req_id: Any, args: dict[str, Any]) -> dict[str, Any]:
         raw_text = str(args.get("text", "") or "").strip()
         if not raw_text:
-            return _jsonrpc_result(req_id, _tool_text("Error: 'text' must not be empty.", is_error=True))
+            return _jsonrpc_result(
+                req_id, _tool_text("Error: 'text' must not be empty.", is_error=True)
+            )
 
         mode = str(args.get("mode", "auto") or "auto")
         if mode not in PROMPT_MODES:
-            return _jsonrpc_result(req_id, _tool_text(f"Error: Unknown mode {mode!r}.", is_error=True))
+            return _jsonrpc_result(
+                req_id, _tool_text(f"Error: Unknown mode {mode!r}.", is_error=True)
+            )
 
         reply_lang = str(args.get("reply_language", "auto") or "auto")
         if reply_lang == "none":
@@ -323,7 +338,7 @@ class McpServer:
                         req_id,
                         _tool_text(
                             "Blocked by Secret Guard: potential sensitive data detected "
-                            f"({', '.join(found)}). Set redact_secrets=true or remove secrets first.",
+                            f"({', '.join(found)}). Set redact_secrets=true or remove secrets.",
                             is_error=True,
                         ),
                     )

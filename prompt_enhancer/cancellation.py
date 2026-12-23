@@ -43,9 +43,8 @@ class CancellationToken:
 
     def unregister_closer(self, closer: Callable[[], None]) -> None:
         """Remove a previously registered closer callback, if present."""
-        with self._lock:
-            with contextlib.suppress(ValueError):
-                self._closers.remove(closer)
+        with self._lock, contextlib.suppress(ValueError):
+            self._closers.remove(closer)
 
     def cancel(self) -> None:
         """Signal cancellation and invoke all registered closer callbacks."""
