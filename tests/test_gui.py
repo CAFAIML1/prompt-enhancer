@@ -65,3 +65,42 @@ def test_settings_dialog_switches_providers_without_losing_edits(qapp):
     assert saved["active_provider"] == "openai"
     assert saved["providers"]["openai"]["api_key"] == "sk-example"
     assert saved["providers"]["gemini"]["model"] == "gemini-flash-lite-latest"
+    assert saved["preserve_clipboard"] is True
+    assert saved["secret_guard"] is True
+
+    dlg2 = SettingsDialog(saved, win)
+    dlg2.preserve_clipboard_check.setChecked(False)
+    dlg2.secret_guard_check.setChecked(False)
+    dlg2._on_accept()
+    saved2 = dlg2.result_config()
+    assert saved2["preserve_clipboard"] is False
+    assert saved2["secret_guard"] is False
+
+
+def test_main_window_mode_cancel_and_history(qapp):
+    cfg = default_config()
+    win = MainWindow(cfg)
+
+    idx = win.mode_combo.findData("coding")
+    assert idx >= 0
+    win.mode_combo.setCurrentIndex(idx)
+    assert win.cfg["prompt_mode"] == "coding"
+
+    # Simulate active request and cancel
+    win._enhancing = True
+    win.enhance_btn.setText("Cancel")
+    prev_id = win._request_id
+    win.cancel_enhance()
+    assert not win._enhancing
+    assert win._request_id == prev_id + 1
+    assert win.enhance_btn.text().startswith("Enhance")
+
+    # History starts disabled and enables after recording
+    assert not win.history_btn.isEnabled()
+    win._record_history("coding", "gemini-flash-lite-latest", "Тестове джерело", "Test output")
+    assert win.history_btn.isEnabled()
+    win._restore_history_item(win._history[0])
+    assert win.src_edit.toPlainText() == "Тестове джерело"
+    assert win.out_edit.toPlainText() == "Test output"
+    win._clear_history()
+    assert not win.history_btn.isEnabled()

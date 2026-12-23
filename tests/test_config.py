@@ -115,6 +115,9 @@ def test_config_example_matches_schema_and_has_no_secrets():
     defaults = config.default_config()
 
     assert set(example.keys()) == set(defaults.keys())
+    assert example["prompt_mode"] == "auto"
+    assert example["preserve_clipboard"] is True
+    assert example["secret_guard"] is True
     assert set(example["providers"].keys()) == set(defaults["providers"].keys())
     for provider_id, provider_cfg in example["providers"].items():
         assert set(provider_cfg.keys()) == set(defaults["providers"][provider_id].keys())

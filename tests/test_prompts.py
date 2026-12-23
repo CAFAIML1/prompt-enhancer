@@ -1,12 +1,20 @@
 """Tests for prompt template construction and response cleanup."""
 
-from prompt_enhancer.prompts import build_system_prompt, strip_fences
+from prompt_enhancer.prompts import PROMPT_MODES, build_system_prompt, strip_fences
 
 
 def test_build_system_prompt_auto():
     prompt = build_system_prompt("auto")
     assert "Reply in Ukrainian." in prompt
     assert "Reply in Russian." in prompt
+
+
+def test_build_system_prompt_all_modes():
+    assert set(PROMPT_MODES.keys()) == {"auto", "coding", "translate", "concise"}
+    assert "Acceptance criteria" in build_system_prompt("auto", mode="coding")
+    assert "technical translator" in build_system_prompt("auto", mode="translate")
+    assert "minimal token usage" in build_system_prompt("auto", mode="concise")
+    assert build_system_prompt("auto", mode="unknown") == build_system_prompt("auto", mode="auto")
 
 
 def test_build_system_prompt_fixed_language():
