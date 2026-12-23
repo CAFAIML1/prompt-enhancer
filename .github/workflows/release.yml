@@ -43,7 +43,7 @@ jobs:
             --exclude-module PIL `
             app.pyw
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist-windows
           path: dist/Prompt Enhancer.exe
@@ -73,7 +73,7 @@ jobs:
           prompt-enhancer --version
           printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n' | prompt-enhancer-mcp | grep -q '"serverInfo"'
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist-linux
           path: |
