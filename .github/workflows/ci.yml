@@ -46,6 +46,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3
+      - name: Validate Linux shell scripts syntax (Linux)
+        if: runner.os == 'Linux'
+        run: bash -n install.sh uninstall.sh scripts/build_linux.sh
       - name: Install dependencies & verify packaging
         run: |
           pip install -r requirements.txt "pytest>=8.0"

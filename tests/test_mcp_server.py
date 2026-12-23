@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from prompt_enhancer import mcp_server
+from prompt_enhancer import __version__, mcp_server
 from prompt_enhancer.config import default_config
 from prompt_enhancer.pipeline import PipelineResult
 from prompt_enhancer.profiles import ProfileStore
@@ -29,7 +29,7 @@ def test_initialize_ping_and_notification():
     )
     assert init_resp is not None
     assert init_resp["result"]["serverInfo"]["name"] == "prompt-enhancer"
-    assert init_resp["result"]["serverInfo"]["version"] == "3.0.0"
+    assert init_resp["result"]["serverInfo"]["version"] == __version__
     assert server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert server.handle_message({"jsonrpc": "2.0", "id": 2, "method": "ping"}) == {
         "jsonrpc": "2.0",

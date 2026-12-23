@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
@@ -29,6 +30,7 @@ from .cancellation import CancellationToken, RequestCancelledError
 from .config import is_autostart_enabled
 from .credentials import (
     CredentialStoreError,
+    credential_store_name,
     delete_credential,
     get_credential,
     is_credential_store_available,
@@ -344,8 +346,14 @@ class SettingsDialog(QDialog):
         self.hotkey_edit.setPlaceholderText("ctrl+alt+e")
         form.addRow("Global hotkey:", self.hotkey_edit)
 
-        hotkey_hint = QLabel("Modifiers: ctrl, alt, shift, win + letter, digit, f1–f24, or space.")
+        hotkey_hint = QLabel(
+            "On Linux (X11/Wayland), bind a desktop shortcut (e.g. Ctrl+Alt+E) to: "
+            "prompt-enhancer --grab"
+            if sys.platform.startswith("linux")
+            else "Modifiers: ctrl, alt, shift, win + letter, digit, f1–f24, or space."
+        )
         hotkey_hint.setObjectName("mutedLabel")
+        hotkey_hint.setWordWrap(True)
         form.addRow("", hotkey_hint)
 
         self.reply_combo = QComboBox()
@@ -390,7 +398,12 @@ class SettingsDialog(QDialog):
         self.preserve_clipboard_check.setChecked(bool(self._cfg.get("preserve_clipboard", True)))
         layout.addWidget(self.preserve_clipboard_check)
 
-        self.autostart_check = QCheckBox("Start automatically with Windows (in system tray)")
+        autostart_label = (
+            "Start automatically on login (~/.config/autostart)"
+            if sys.platform.startswith("linux")
+            else "Start automatically with Windows (in system tray)"
+        )
+        self.autostart_check = QCheckBox(autostart_label)
         self.autostart_check.setChecked(is_autostart_enabled())
         layout.addWidget(self.autostart_check)
 
@@ -399,10 +412,16 @@ class SettingsDialog(QDialog):
 
     # ----- provider switching & vault -----
     def _update_vault_status(self, provider_id: str) -> None:
+        store_name = credential_store_name()
         if not is_credential_store_available():
-            self.vault_status_label.setText(
-                "OS credential store unavailable — use environment variables."
-            )
+            if sys.platform.startswith("linux"):
+                self.vault_status_label.setText(
+                    "Linux Secret Service unavailable — install 'libsecret-tools' or use env vars."
+                )
+            else:
+                self.vault_status_label.setText(
+                    "OS credential store unavailable — use environment variables."
+                )
             return
         try:
             stored = bool(get_credential(provider_id))
@@ -410,9 +429,7 @@ class SettingsDialog(QDialog):
             self.vault_status_label.setText(str(exc))
             return
         self.vault_status_label.setText(
-            "Key stored securely in Windows Credential Manager."
-            if stored
-            else "No key stored in Windows Credential Manager."
+            f"Key stored securely in {store_name}." if stored else f"No key stored in {store_name}."
         )
 
     def _save_key_to_vault(self) -> None:

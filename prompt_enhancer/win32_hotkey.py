@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QMimeData
+from PySide6.QtGui import QClipboard
 
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x1, 0x2, 0x4, 0x8, 0x4000
 WM_HOTKEY = 0x0312
@@ -239,6 +240,12 @@ def grab_selection_text(
     are saved before ``Ctrl+C`` and restored immediately after reading.
     """
     if user32 is None:
+        if sys.platform.startswith("linux"):
+            try:
+                if app_clipboard.supportsSelection():
+                    return str(app_clipboard.text(QClipboard.Mode.Selection) or "")
+            except (AttributeError, RuntimeError):
+                return ""
         return ""
     previous = snapshot_clipboard(app_clipboard) if preserve_clipboard else None
     wait_modifiers_released(extra_vk, process_events=process_events)

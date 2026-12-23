@@ -15,8 +15,11 @@ from typing import Any
 def resolve_usage_path() -> Path:
     """Return the path for ``usage.json``."""
     if getattr(sys, "frozen", False):
-        appdata = os.environ.get("APPDATA", "") or str(Path.home())
-        return Path(appdata) / "Prompt Enhancer" / "usage.json"
+        if sys.platform == "win32":
+            appdata = os.environ.get("APPDATA", "") or str(Path.home())
+            return Path(appdata) / "Prompt Enhancer" / "usage.json"
+        xdg_data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        return Path(xdg_data) / "prompt-enhancer" / "usage.json"
     return Path(__file__).resolve().parent.parent / "usage.json"
 
 

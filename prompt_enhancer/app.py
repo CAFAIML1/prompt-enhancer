@@ -9,6 +9,7 @@ import sys
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
+from . import __version__
 from .config import APP_NAME, load_config
 from .i18n import tr
 from .icons import create_app_icon
@@ -39,15 +40,27 @@ def main() -> int:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Local.PromptEnhancer.v3")
 
     args = set(sys.argv[1:])
+    if "--version" in args or "-V" in args:
+        print(f"{APP_NAME} {__version__}")
+        return 0
+    if "--mcp" in args:
+        from .mcp_server import main as mcp_main
+
+        return mcp_main()
+
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setQuitOnLastWindowClosed(False)
+    tray_available = QSystemTrayIcon.isSystemTrayAvailable()
+    app.setQuitOnLastWindowClosed(not tray_available)
 
     if "--quit" in args:
         _send_ipc_command("QUIT")
         return 0
 
-    if _send_ipc_command("SHOW"):
+    if "--grab" in args:
+        if _send_ipc_command("GRAB"):
+            return 0
+    elif _send_ipc_command("SHOW"):
         return 0
 
     # Become the single instance
@@ -78,6 +91,8 @@ def main() -> int:
     def update_tray_language(lang: str) -> None:
         if "open" in menu_actions:
             menu_actions["open"].setText(tr("tray_open", lang))  # type: ignore[attr-defined]
+        if "grab" in menu_actions:
+            menu_actions["grab"].setText(tr("tray_grab", lang))  # type: ignore[attr-defined]
         if "settings" in menu_actions:
             menu_actions["settings"].setText(tr("tray_settings", lang))  # type: ignore[attr-defined]
         if "quit" in menu_actions:
@@ -97,6 +112,7 @@ def main() -> int:
         get_hotkey_vk=current_vk,
         on_hotkey_updated=update_tray_tooltip,
         on_language_updated=update_tray_language,
+        tray_available=tray_available,
     )
 
     # Surface any credential migration warnings clearly
@@ -109,21 +125,32 @@ def main() -> int:
     hotkey_holder.append(hotkey_filter)
     app.installNativeEventFilter(hotkey_filter)
 
-    ok, err = hotkey_filter.register(cfg.get("hotkey", "ctrl+alt+e"))
-    if not ok:
-        window.show_warning(
-            f"{err} Close any previous Prompt Enhancer instance or change the hotkey in Settings."
-        )
+    if sys.platform == "win32":
+        ok, err = hotkey_filter.register(cfg.get("hotkey", "ctrl+alt+e"))
+        if not ok:
+            window.show_warning(
+                f"{err} Close any previous Prompt Enhancer instance or change the hotkey "
+                "in Settings."
+            )
+    else:
+        ok = True
 
     # System tray icon
     tray = QSystemTrayIcon(app_icon, app)
     tray_ref.append(tray)
-    tray.setToolTip(f"{APP_NAME} ({cfg.get('hotkey', 'ctrl+alt+e')})")
+    if sys.platform == "win32":
+        tray.setToolTip(f"{APP_NAME} ({cfg.get('hotkey', 'ctrl+alt+e')})")
+    else:
+        tray.setToolTip(APP_NAME)
 
     lang = str(cfg.get("language", "en"))
     menu = QMenu()
     open_action = menu.addAction(tr("tray_open", lang))
     open_action.triggered.connect(lambda: window.show_and_focus())
+    if sys.platform.startswith("linux"):
+        grab_action = menu.addAction(tr("tray_grab", lang))
+        grab_action.triggered.connect(window.on_hotkey_triggered)
+        menu_actions["grab"] = grab_action
     settings_action = menu.addAction(tr("tray_settings", lang))
     settings_action.triggered.connect(lambda: (window.show_and_focus(), window.open_settings()))
     menu.addSeparator()
@@ -148,7 +175,8 @@ def main() -> int:
             window.show_and_focus()
 
     tray.activated.connect(on_tray_activated)
-    tray.show()
+    if tray_available:
+        tray.show()
 
     def on_new_connection() -> None:
         conn = server.nextPendingConnection()
@@ -160,6 +188,8 @@ def main() -> int:
             conn.disconnectFromServer()
             if cmd == "SHOW":
                 window.show_and_focus()
+            elif cmd == "GRAB":
+                window.on_hotkey_triggered()
             elif cmd == "QUIT":
                 quit_app()
 
@@ -168,7 +198,9 @@ def main() -> int:
 
     server.newConnection.connect(on_new_connection)
 
-    if "--minimized" not in args or not ok:
+    if "--grab" in args:
+        window.on_hotkey_triggered()
+    elif "--minimized" not in args or not ok or not tray_available:
         window.show_and_focus()
 
     app.aboutToQuit.connect(hotkey_filter.unregister)

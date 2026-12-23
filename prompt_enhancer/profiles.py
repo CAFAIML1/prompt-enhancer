@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .config import resolve_app_dir
 from .prompts import REPLY_RULE_AUTO, REPLY_RULE_FIXED
 
 PROFILE_SCHEMA_VERSION = 1
@@ -80,8 +80,7 @@ class PromptProfile:
 def resolve_profiles_dir() -> Path:
     """Return the user custom profiles directory."""
     if getattr(sys, "frozen", False):
-        appdata = os.environ.get("APPDATA", "") or str(Path.home())
-        return Path(appdata) / "Prompt Enhancer" / "profiles"
+        return resolve_app_dir() / "profiles"
     return Path(__file__).resolve().parent.parent / "profiles"
 
 

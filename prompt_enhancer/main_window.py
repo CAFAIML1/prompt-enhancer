@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -109,6 +110,7 @@ class MainWindow(QMainWindow):
         on_language_updated: Callable[[str], None] | None = None,
         profile_store: ProfileStore | None = None,
         usage_store: UsageStore | None = None,
+        tray_available: bool = True,
     ):
         super().__init__()
         self.cfg = cfg
@@ -118,6 +120,7 @@ class MainWindow(QMainWindow):
         self._on_language_updated = on_language_updated
         self.profile_store = profile_store or ProfileStore()
         self.usage_store = usage_store or UsageStore()
+        self._tray_available = tray_available
 
         self._request_id = 0
         self._enhancing = False
@@ -442,7 +445,7 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        if self._quitting:
+        if self._quitting or not self._tray_available:
             self._persist_ui_state()
             self._wait_threads()
             event.accept()
@@ -488,22 +491,29 @@ class MainWindow(QMainWindow):
         self._quitting = True
 
     def on_hotkey_triggered(self) -> None:
-        """Grab selected text (non-terminals), preserve clipboard, and enhance."""
-        prev = get_foreground_window()
-        own_hwnd = int(self.winId())
+        """Grab selected text (non-terminals on Windows, primary selection on Linux)."""
         selected = ""
-
-        if prev and prev != own_hwnd:
-            self._prev_hwnd = prev
-            if window_class(prev) not in CONSOLE_CLASSES:
-                vk = self._get_hotkey_vk() if self._get_hotkey_vk else None
-                preserve = bool(self.cfg.get("preserve_clipboard", True))
-                selected = grab_selection_text(
-                    QApplication.clipboard(),
-                    vk,
-                    preserve_clipboard=preserve,
-                    process_events=QApplication.processEvents,
-                )
+        if sys.platform == "win32":
+            prev = get_foreground_window()
+            own_hwnd = int(self.winId())
+            if prev and prev != own_hwnd:
+                self._prev_hwnd = prev
+                if window_class(prev) not in CONSOLE_CLASSES:
+                    vk = self._get_hotkey_vk() if self._get_hotkey_vk else None
+                    preserve = bool(self.cfg.get("preserve_clipboard", True))
+                    selected = grab_selection_text(
+                        QApplication.clipboard(),
+                        vk,
+                        preserve_clipboard=preserve,
+                        process_events=QApplication.processEvents,
+                    )
+        elif sys.platform.startswith("linux"):
+            selected = grab_selection_text(
+                QApplication.clipboard(),
+                None,
+                preserve_clipboard=False,
+                process_events=QApplication.processEvents,
+            )
 
         self.show_and_focus(focus_output=False)
         if selected.strip():
@@ -814,7 +824,7 @@ class MainWindow(QMainWindow):
         new_cfg = dlg.result_config()
         new_hotkey = new_cfg.get("hotkey", old_hotkey)
 
-        if self._on_hotkey_change and new_hotkey != old_hotkey:
+        if sys.platform == "win32" and self._on_hotkey_change and new_hotkey != old_hotkey:
             ok, err = self._on_hotkey_change(new_hotkey)
             if not ok:
                 QMessageBox.warning(

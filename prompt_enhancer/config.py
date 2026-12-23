@@ -31,18 +31,27 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def resolve_app_dir() -> Path:
+    """Return the platform-specific user configuration directory."""
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA", "") or str(Path.home())
+        return Path(appdata) / APP_NAME
+    xdg_config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(xdg_config) / "prompt-enhancer"
+
+
 def resolve_config_path() -> Path:
     """Return the active configuration file path.
 
     In frozen mode, a ``config.json`` next to the executable activates portable mode;
-    otherwise ``%APPDATA%/Prompt Enhancer/config.json`` is used.
+    otherwise ``%APPDATA%/Prompt Enhancer/config.json`` (Windows) or
+    ``$XDG_CONFIG_HOME/prompt-enhancer/config.json`` (Linux) is used.
     """
     if is_frozen():
         portable = Path(sys.executable).resolve().parent / "config.json"
         if portable.exists():
             return portable
-        appdata = os.environ.get("APPDATA", "") or str(Path.home())
-        return Path(appdata) / APP_NAME / "config.json"
+        return resolve_app_dir() / "config.json"
     return BASE_DIR / "config.json"
 
 
@@ -365,11 +374,19 @@ def startup_shortcut_path() -> Path:
     return Path(appdata) / "Microsoft/Windows/Start Menu/Programs/Startup" / f"{APP_NAME}.lnk"
 
 
+def linux_autostart_path() -> Path:
+    """Return the path to the Freedesktop autostart entry on Linux."""
+    xdg_config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(xdg_config) / "autostart" / "prompt-enhancer.desktop"
+
+
 def is_autostart_enabled() -> bool:
-    """Return True if the Windows Startup shortcut currently exists."""
-    if sys.platform != "win32":
-        return False
-    return startup_shortcut_path().exists()
+    """Return True if autostart is currently enabled on the active platform."""
+    if sys.platform == "win32":
+        return startup_shortcut_path().exists()
+    if sys.platform.startswith("linux"):
+        return linux_autostart_path().exists()
+    return False
 
 
 def _ps_escape(value: str) -> str:
@@ -377,7 +394,32 @@ def _ps_escape(value: str) -> str:
 
 
 def set_autostart(enabled: bool) -> None:
-    """Create or remove the Windows Startup shortcut (no-op on non-Windows platforms)."""
+    """Create or remove the OS autostart entry (Windows shortcut or Linux .desktop)."""
+    if sys.platform.startswith("linux"):
+        desktop = linux_autostart_path()
+        if not enabled:
+            if desktop.exists():
+                desktop.unlink()
+            return
+        desktop.parent.mkdir(parents=True, exist_ok=True)
+        if is_frozen():
+            exec_cmd = f'"{Path(sys.executable).resolve()}" --minimized'
+        else:
+            exec_cmd = f'"{sys.executable}" -m prompt_enhancer --minimized'
+        entry = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Version=1.0\n"
+            f"Name={APP_NAME}\n"
+            "Comment=Turn rough Ukrainian/Russian tasks into structured English prompts\n"
+            f"Exec={exec_cmd}\n"
+            "Icon=prompt-enhancer\n"
+            "Terminal=false\n"
+            "Categories=Development;Utility;\n"
+            "X-GNOME-Autostart-enabled=true\n"
+        )
+        desktop.write_text(entry, encoding="utf-8", newline="\n")
+        return
     if sys.platform != "win32":
         return
     lnk = startup_shortcut_path()
