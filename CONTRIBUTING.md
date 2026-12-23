@@ -15,7 +15,7 @@ Thank you for your interest in contributing! Bug reports, feature ideas, docs im
    ```powershell
    pre-commit install
    ```
-4. Copy `config.example.json` to `config.json` and add your local test key. **Never commit `config.json` or any API keys.**
+4. Configure API keys via **Settings** (stored securely in Windows Credential Manager) or set environment variables (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`); optionally copy `config.example.json` to `config.json` for non-secret settings. **Never place API keys in `config.json` or commit `config.json`.**
 
 ## Running Checks
 
@@ -31,7 +31,7 @@ pytest -v
 ## Coding Guidelines
 
 - Target **Python 3.10+**.
-- Keep the LLM provider layer **standard-library only** (`urllib.request`, no heavy SDK dependencies).
+- Keep the LLM provider layer lightweight (`httpx>=0.27`, no heavy vendor SDK dependencies).
 - Guard any Win32 / `ctypes` calls behind `sys.platform == "win32"` so tests remain runnable on Linux CI.
 - Add concise docstrings for new public functions and classes.
 - Write offline unit tests in `tests/` for bug fixes and new behavior (mock HTTP calls instead of hitting live APIs).
