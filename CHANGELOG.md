@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-23
+
+### Added
+- **Model Context Protocol (MCP) stdio server (`prompt-enhancer-mcp` / `python -m prompt_enhancer.mcp_server`):** exposes `enhance_prompt`, `scan_secrets`, `list_modes`, `get_provider_status` tools, prompt templates (`enhance-auto`, `enhance-coding`, `enhance-translate`, `enhance-concise`), and sanitized config resources for Antigravity, Claude Desktop, Cursor, and Codex.
+- **Real HTTP cancellation (`CancellationToken`):** immediately closes active `httpx.Client` sockets and aborts retry waits when clicking **Cancel** or closing the app (with explicit UI notice about in-flight remote requests).
+- **Token usage display:** shows real `input→output` token counts returned by Gemini, OpenAI, and Anthropic APIs.
+- **HTTP endpoint security controls:** blocks unexpected `3xx` redirects to prevent credential leakage; enforces HTTPS by default with explicit `trust_localhost` and `allow_insecure_http` toggles in Settings.
+
+### Changed
+- Replaced `urllib.request` with **`httpx>=0.27`** for provider calls, adding `Retry-After` handling, exponential backoff with jitter, and strict JSON error handling.
+
 ## [2.1.0] - 2026-12-23
 
 ### Added

@@ -53,6 +53,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prompt_mode": "auto",
     "preserve_clipboard": True,
     "secret_guard": True,
+    "allow_insecure_http": False,
+    "trust_localhost": True,
     "temperature": 0.3,
     "timeout_sec": 20,
     "retries_per_model": 2,
@@ -163,6 +165,8 @@ def _merge_v2(raw: dict[str, Any]) -> dict[str, Any]:
         cfg["prompt_mode"] = "auto"
     cfg["preserve_clipboard"] = bool(cfg.get("preserve_clipboard", True))
     cfg["secret_guard"] = bool(cfg.get("secret_guard", True))
+    cfg["allow_insecure_http"] = bool(cfg.get("allow_insecure_http", False))
+    cfg["trust_localhost"] = bool(cfg.get("trust_localhost", True))
     return _clamp_settings(cfg)
 
 

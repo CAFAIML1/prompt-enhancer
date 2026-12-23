@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prompt-enhancer"
-version = "2.1.0"
+version = "2.2.0"
 description = "Windows desktop utility that turns rough Ukrainian/Russian tasks into structured English prompts for AI coding agents."
 readme = "README.md"
 license = { text = "MIT" }
@@ -23,7 +23,10 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Utilities",
 ]
-dependencies = ["PySide6>=6.7"]
+dependencies = [
+    "PySide6>=6.7",
+    "httpx>=0.27",
+]
 
 [project.urls]
 Homepage = "https://github.com/CAFAIML1/prompt-enhancer"
@@ -38,6 +41,9 @@ dev = [
     "pre-commit>=3.7",
     "pyinstaller>=6.0",
 ]
+
+[project.scripts]
+prompt-enhancer-mcp = "prompt_enhancer.mcp_server:main"
 
 [project.gui-scripts]
 prompt-enhancer = "prompt_enhancer.app:main"

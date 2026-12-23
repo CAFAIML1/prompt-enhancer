@@ -67,14 +67,20 @@ def test_settings_dialog_switches_providers_without_losing_edits(qapp):
     assert saved["providers"]["gemini"]["model"] == "gemini-flash-lite-latest"
     assert saved["preserve_clipboard"] is True
     assert saved["secret_guard"] is True
+    assert saved["trust_localhost"] is True
+    assert saved["allow_insecure_http"] is False
 
     dlg2 = SettingsDialog(saved, win)
     dlg2.preserve_clipboard_check.setChecked(False)
     dlg2.secret_guard_check.setChecked(False)
+    dlg2.trust_localhost_check.setChecked(False)
+    dlg2.allow_insecure_http_check.setChecked(True)
     dlg2._on_accept()
     saved2 = dlg2.result_config()
     assert saved2["preserve_clipboard"] is False
     assert saved2["secret_guard"] is False
+    assert saved2["trust_localhost"] is False
+    assert saved2["allow_insecure_http"] is True
 
 
 def test_main_window_mode_cancel_and_history(qapp):

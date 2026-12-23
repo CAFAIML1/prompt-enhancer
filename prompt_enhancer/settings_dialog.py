@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .cancellation import CancellationToken, RequestCancelledError
 from .config import is_autostart_enabled
 from .providers import PROVIDER_META, test_connection
 from .win32_hotkey import parse_hotkey
@@ -32,18 +33,36 @@ REPLY_LANGUAGES = ["auto", "Ukrainian", "Russian", "English", "none"]
 class ConnectionTestWorker(QThread):
     completed = Signal(bool, str)
 
-    def __init__(self, provider_id: str, provider_cfg: dict[str, Any], timeout_sec: float):
+    def __init__(
+        self,
+        provider_id: str,
+        provider_cfg: dict[str, Any],
+        timeout_sec: float,
+        *,
+        allow_insecure_http: bool = False,
+        trust_localhost: bool = True,
+    ):
         super().__init__()
         self.provider_id = provider_id
         self.provider_cfg = copy.deepcopy(provider_cfg)
         self.timeout_sec = timeout_sec
+        self.allow_insecure_http = allow_insecure_http
+        self.trust_localhost = trust_localhost
+        self.cancel_token = CancellationToken()
 
     def run(self) -> None:
         try:
             model_used, elapsed = test_connection(
-                self.provider_id, self.provider_cfg, self.timeout_sec
+                self.provider_id,
+                self.provider_cfg,
+                self.timeout_sec,
+                cancel_token=self.cancel_token,
+                allow_insecure_http=self.allow_insecure_http,
+                trust_localhost=self.trust_localhost,
             )
             self.completed.emit(True, f"OK ({model_used}, {elapsed:.2f}s)")
+        except RequestCancelledError:
+            self.completed.emit(False, "Cancelled.")
         except Exception as e:  # noqa: BLE001
             self.completed.emit(False, str(e))
 
@@ -211,6 +230,18 @@ class SettingsDialog(QDialog):
         self.secret_guard_check.setChecked(bool(self._cfg.get("secret_guard", True)))
         layout.addWidget(self.secret_guard_check)
 
+        self.trust_localhost_check = QCheckBox(
+            "Trust plain HTTP for localhost / 127.0.0.1 endpoints (e.g. Ollama)"
+        )
+        self.trust_localhost_check.setChecked(bool(self._cfg.get("trust_localhost", True)))
+        layout.addWidget(self.trust_localhost_check)
+
+        self.allow_insecure_http_check = QCheckBox(
+            "Allow insecure HTTP for remote OpenAI-compatible endpoints (not recommended)"
+        )
+        self.allow_insecure_http_check.setChecked(bool(self._cfg.get("allow_insecure_http", False)))
+        layout.addWidget(self.allow_insecure_http_check)
+
         self.autostart_check = QCheckBox("Start automatically with Windows (in system tray)")
         self.autostart_check.setChecked(is_autostart_enabled())
         layout.addWidget(self.autostart_check)
@@ -295,7 +326,13 @@ class SettingsDialog(QDialog):
         self.test_btn.setEnabled(False)
         self._set_test_status("Testing...", "busy")
 
-        worker = ConnectionTestWorker(pid, pcfg, timeout_sec)
+        worker = ConnectionTestWorker(
+            pid,
+            pcfg,
+            timeout_sec,
+            allow_insecure_http=self.allow_insecure_http_check.isChecked(),
+            trust_localhost=self.trust_localhost_check.isChecked(),
+        )
         self._test_thread = worker
         worker.completed.connect(self._on_test_completed)
         worker.finished.connect(self._on_test_thread_finished)
@@ -330,12 +367,14 @@ class SettingsDialog(QDialog):
         self._cfg["retries_per_model"] = int(self.retries_spin.value())
         self._cfg["preserve_clipboard"] = self.preserve_clipboard_check.isChecked()
         self._cfg["secret_guard"] = self.secret_guard_check.isChecked()
+        self._cfg["trust_localhost"] = self.trust_localhost_check.isChecked()
+        self._cfg["allow_insecure_http"] = self.allow_insecure_http_check.isChecked()
         self.accept()
 
     def done(self, result: int) -> None:
         if self._test_thread and self._test_thread.isRunning():
-            self._test_thread.quit()
-            self._test_thread.wait(500)
+            self._test_thread.cancel_token.cancel()
+            self._test_thread.wait(1500)
         super().done(result)
 
     def result_config(self) -> dict[str, Any]:

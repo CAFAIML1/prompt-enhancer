@@ -27,10 +27,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .cancellation import CancellationToken, RequestCancelledError
 from .config import APP_NAME, effective_api_key, save_config, set_autostart
 from .icons import create_app_icon
 from .prompts import PROMPT_MODES
-from .providers import PROVIDER_META, enhance_prompt
+from .providers import PROVIDER_META, enhance_prompt_detailed
 from .security import detect_secrets, is_local_provider, redact_secrets
 from .settings_dialog import REPLY_LANGUAGES, SettingsDialog
 from .styles import get_stylesheet
@@ -50,7 +51,7 @@ class EnhanceWorker(QThread):
     """Background worker calling the configured LLM provider."""
 
     status_changed = Signal(int, str)
-    finished_result = Signal(int, str, str, str, float, str, str)
+    finished_result = Signal(int, str, str, str, float, str, str, object, object)
 
     def __init__(
         self,
@@ -59,6 +60,7 @@ class EnhanceWorker(QThread):
         source: str,
         reply_language: str,
         mode: str,
+        cancel_token: CancellationToken,
     ):
         super().__init__()
         self.rid = rid
@@ -66,22 +68,31 @@ class EnhanceWorker(QThread):
         self.source = source
         self.reply_language = reply_language
         self.mode = mode
+        self.cancel_token = cancel_token
 
     def run(self) -> None:
         started = time.monotonic()
+        in_tok: int | None = None
+        out_tok: int | None = None
         try:
-            text, model_used = enhance_prompt(
+            result = enhance_prompt_detailed(
                 self.cfg,
                 self.source,
                 self.reply_language,
                 on_status=lambda msg: self.status_changed.emit(self.rid, msg),
                 mode=self.mode,
+                cancel_token=self.cancel_token,
             )
-            err = ""
+            text, model_used, err = result.text, result.model, ""
+            in_tok, out_tok = result.input_tokens, result.output_tokens
+        except RequestCancelledError:
+            text, model_used, err = "", "", "__CANCELLED__"
         except Exception as e:  # noqa: BLE001
             text, model_used, err = "", "", str(e)
         elapsed = time.monotonic() - started
-        self.finished_result.emit(self.rid, text, err, model_used, elapsed, self.source, self.mode)
+        self.finished_result.emit(
+            self.rid, text, err, model_used, elapsed, self.source, self.mode, in_tok, out_tok
+        )
 
 
 class MainWindow(QMainWindow):
@@ -101,11 +112,12 @@ class MainWindow(QMainWindow):
         self._on_hotkey_updated = on_hotkey_updated
         self._request_id = 0
         self._enhancing = False
+        self._active_token: CancellationToken | None = None
         self._request_started = 0.0
         self._base_status = ""
         self._prev_hwnd = 0
         self._quitting = False
-        self._threads: set[QThread] = set()
+        self._threads: set[EnhanceWorker] = set()
         self._history: list[dict[str, str]] = []
 
         self._elapsed_timer = QTimer(self)
@@ -331,10 +343,12 @@ class MainWindow(QMainWindow):
 
     def _wait_threads(self) -> None:
         self._elapsed_timer.stop()
+        if self._active_token is not None:
+            self._active_token.cancel()
         for thread in list(self._threads):
+            thread.cancel_token.cancel()
             if thread.isRunning():
-                thread.quit()
-                thread.wait(500)
+                thread.wait(1500)
 
     # ----- public actions -----
     def show_warning(self, message: str) -> None:
@@ -456,6 +470,11 @@ class MainWindow(QMainWindow):
         reply_lang = "" if reply_val == "none" else reply_val
         mode = self.mode_combo.currentData() or "auto"
 
+        if self._active_token is not None:
+            self._active_token.cancel()
+        token = CancellationToken()
+        self._active_token = token
+
         self.out_edit.clear()
         self._enhancing = True
         self._request_started = time.monotonic()
@@ -465,7 +484,7 @@ class MainWindow(QMainWindow):
         self.set_status(self._base_status, "busy")
         self._elapsed_timer.start()
 
-        worker = EnhanceWorker(rid, self.cfg, source, reply_lang, mode)
+        worker = EnhanceWorker(rid, self.cfg, source, reply_lang, mode, token)
         self._threads.add(worker)
         worker.status_changed.connect(self._on_worker_status)
         worker.finished_result.connect(self._on_worker_finished)
@@ -473,12 +492,18 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def cancel_enhance(self) -> None:
-        """Cancel waiting for the active request and reset UI state."""
+        """Cancel the active HTTP request locally and reset UI state."""
         if not self._enhancing:
             return
         self._request_id += 1
+        if self._active_token is not None:
+            self._active_token.cancel()
+            self._active_token = None
         self._set_idle_ui()
-        self.set_status("Cancelled.", "")
+        self.set_status(
+            "Cancelled locally (remote provider may still complete an accepted request).",
+            "",
+        )
 
     def _set_idle_ui(self) -> None:
         self._enhancing = False
@@ -511,10 +536,19 @@ class MainWindow(QMainWindow):
         elapsed: float,
         source: str,
         mode: str,
+        in_tok: int | None = None,
+        out_tok: int | None = None,
     ) -> None:
         if rid != self._request_id:
             return
+        self._active_token = None
         self._set_idle_ui()
+        if err == "__CANCELLED__":
+            self.set_status(
+                "Cancelled locally (remote provider may still complete an accepted request).",
+                "",
+            )
+            return
         if err:
             self.set_status("Error — see output area.", "error")
             self.out_edit.setPlainText(err)
@@ -523,8 +557,11 @@ class MainWindow(QMainWindow):
         self.out_edit.setPlainText(text)
         self.out_edit.setFocus()
         self._record_history(mode, model_used, source, text)
+        tok_suffix = (
+            f" · {in_tok}→{out_tok} tok" if in_tok is not None and out_tok is not None else ""
+        )
         self.set_status(
-            f"Done in {elapsed:.1f}s ({model_used}). Edit if needed, then Ctrl+Shift+Enter.",
+            f"Done in {elapsed:.1f}s ({model_used}{tok_suffix}). Edit, then Ctrl+Shift+Enter.",
             "success",
         )
 

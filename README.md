@@ -40,7 +40,7 @@
 - **Live Feedback & Cancel:** indeterminate progress bar, elapsed timer, and one-click **Cancel** so you never wonder if the app froze
 - **In-Memory Session History:** restore any of your last 20 rewrites from the `History` menu (never saved to disk)
 - **System Tray Icon** with `Open`, `Settings...`, and `Quit` menu + single-instance IPC (`QLocalServer`)
-- **Modular LLM Providers** (pure Python stdlib `urllib` — no heavy SDK bloat):
+- **Modular LLM Providers** (powered by **`httpx`** with real socket cancellation, redirect blocking, HTTPS-by-default enforcement, exponential backoff + jitter, `Retry-After`, and real token usage display):
   - **Gemini** (default, fast `gemini-flash-lite-latest` with free tier available)
   - **OpenAI** (`gpt-4o-mini`, `gpt-4.1-mini`, etc.)
   - **Anthropic** (`claude-haiku-4-5`, `claude-sonnet-4-5`)
@@ -48,7 +48,7 @@
 - **Resilient Requests:** Automatic retries with backoff and fallback model switching on `404` / `429` / `500` / `502` / `503` / `504`
 - **Safe Rewriting:** Preserves code, file paths, commands, logs, and quoted text verbatim; never invents requirements; adds `Reply in Ukrainian.` / `Reply in Russian.` automatically
 - **Settings UI:** Live `Test connection` button, configurable hotkey, theme, temperature, timeouts, retries, and Windows autostart toggle
-- **Standalone `.exe`:** PyInstaller packaging with custom embedded icon and portable `config.json` support
+- **MCP Server Support:** built-in stdio **Model Context Protocol** server (`prompt-enhancer-mcp`) so Antigravity, Claude Desktop, Cursor, and Codex can automate prompt rewriting and local secret scanning
 
 ## How It Works
 
@@ -107,7 +107,40 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 | **Anthropic** | `claude-haiku-4-5` | [Anthropic Console](https://console.anthropic.com/settings/keys) | `ANTHROPIC_API_KEY` |
 | **OpenAI-compatible** | `qwen2.5:7b` | Optional (e.g., local [Ollama](https://ollama.com) / [OpenRouter](https://openrouter.ai/keys)) | — |
 
-## Configuration & Portable Mode
+## MCP Integration (Automation)
+
+Prompt Enhancer ships a built-in stdio **Model Context Protocol (MCP)** server exposing:
+- **Tools:** `enhance_prompt`, `scan_secrets`, `list_modes`, `get_provider_status` (never exposes API keys)
+- **Prompts:** `enhance-auto`, `enhance-coding`, `enhance-translate`, `enhance-concise`
+- **Resources:** `prompt-enhancer://config/summary`, `prompt-enhancer://modes`
+
+Run directly:
+```powershell
+python -m prompt_enhancer.mcp_server
+# or after pip install:
+prompt-enhancer-mcp
+```
+
+Add to Antigravity / Claude Desktop / Cursor (`mcp_config.json`):
+```json
+{
+  "mcpServers": {
+    "prompt-enhancer": {
+      "command": "python",
+      "args": ["-m", "prompt_enhancer.mcp_server"]
+    }
+  }
+}
+```
+
+Or to Codex (`~/.codex/config.toml`):
+```toml
+[mcp_servers.prompt_enhancer]
+command = "python"
+args = ["-m", "prompt_enhancer.mcp_server"]
+```
+
+## Standalone `.exe` & Configuration
 
 Everything can be edited directly in **Settings** (`Ctrl+,`). The template is available in [`config.example.json`](config.example.json).
 
@@ -132,11 +165,13 @@ prompt-enhancer/
 ├── prompt_enhancer/
 │   ├── __main__.py             # Allows `python -m prompt_enhancer`
 │   ├── app.py                  # Bootstrap, single-instance IPC, system tray
+│   ├── cancellation.py         # CancellationToken with active socket closer
 │   ├── config.py               # v2 schema, migration, atomic I/O, autostart
 │   ├── icons.py                # Programmatic vector app icon
 │   ├── main_window.py          # Main editor window & async EnhanceWorker
+│   ├── mcp_server.py           # Stdio MCP server (JSON-RPC 2.0)
 │   ├── prompts.py              # System prompt templates & cleanup helpers
-│   ├── providers.py            # Gemini, OpenAI, Anthropic, OpenAI-compatible
+│   ├── providers.py            # httpx adapters (Gemini, OpenAI, Anthropic, Local)
 │   ├── security.py             # Secret Guard detection, redaction & local check
 │   ├── settings_dialog.py      # 2-tab Settings UI + connection tester
 │   ├── styles.py               # Dark & Light QSS stylesheets
