@@ -29,7 +29,13 @@ class RedactingFilter(logging.Filter):
 def resolve_log_path() -> Path:
     """Return the path for the rotating application log file."""
     if getattr(sys, "frozen", False):
-        base = Path(os.environ.get("APPDATA", "") or str(Path.home())) / "Prompt Enhancer" / "logs"
+        if sys.platform == "win32":
+            base = (
+                Path(os.environ.get("APPDATA", "") or str(Path.home())) / "Prompt Enhancer" / "logs"
+            )
+        else:
+            xdg_state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+            base = Path(xdg_state) / "prompt-enhancer" / "logs"
     else:
         base = Path(__file__).resolve().parent.parent / "logs"
     return base / "prompt_enhancer.log"

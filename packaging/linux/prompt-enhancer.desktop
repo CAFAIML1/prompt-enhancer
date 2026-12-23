@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Prompt Enhancer
+GenericName=Prompt Engineer
+Comment=Turn rough Ukrainian/Russian tasks into structured English prompts
+Exec=prompt-enhancer
+Icon=prompt-enhancer
+Terminal=false
+Categories=Development;Utility;
+Keywords=prompt;ai;gemini;openai;anthropic;mcp;ukrainian;
+StartupWMClass=prompt-enhancer
+Actions=grab;
+
+[Desktop Action grab]
+Name=Grab selection & enhance
+Exec=prompt-enhancer --grab

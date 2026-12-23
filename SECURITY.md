@@ -8,7 +8,8 @@ Instead, report it privately via GitHub's **Security Advisories** ("Report a vul
 
 ## Security Architecture (v3.0)
 
-- **OS Credential Storage:** API keys are stored in **Windows Credential Manager** via `advapi32.dll` (`CredReadW` / `CredWriteW` / `CredDeleteW`) — never in plaintext `config.json`. On non-Windows platforms or if the credential store is unavailable, Prompt Enhancer **fails closed** and requires environment variables (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
+- **OS Credential Storage:** API keys are stored in **Windows Credential Manager** via `advapi32.dll` (`CredReadW` / `CredWriteW` / `CredDeleteW`) on Windows, or **Linux Secret Service (`libsecret` / `secret-tool`)** over stdin (never command-line arguments) on Linux — never in plaintext `config.json`. If the OS credential store is unavailable (e.g., headless Linux without D-Bus/`libsecret-tools`), Prompt Enhancer **fails closed** and requires environment variables (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
+- **Platform storage paths:** Windows uses `%APPDATA%\Prompt Enhancer\`; Linux uses XDG directories (`~/.config/prompt-enhancer/`, `~/.local/state/prompt-enhancer/logs/`, `~/.local/share/prompt-enhancer/usage.json`).
 - **Migration from v1/v2:** On first startup, existing plaintext keys in `config.json` are migrated to Windows Credential Manager and removed from JSON *only after* verified read-back.
 - **No silent secret bypass:** Secret Guard (`off` / `balanced` / `strict`) warns with **masked previews** before sending detected secrets to cloud providers. Localhost endpoints are **not** bypassed silently unless `trust_localhost_for_secrets` is explicitly enabled.
 - **Detection limitations:** Secret Guard is regex- and heuristic-based; it reduces accidental leaks but **cannot guarantee detection of every possible secret format**.

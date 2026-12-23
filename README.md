@@ -9,7 +9,7 @@
 [![CI](https://github.com/CAFAIML1/prompt-enhancer/actions/workflows/ci.yml/badge.svg)](https://github.com/CAFAIML1/prompt-enhancer/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/CAFAIML1/prompt-enhancer)](https://github.com/CAFAIML1/prompt-enhancer/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Linux-0078D6?logo=linux&logoColor=white)](https://github.com/CAFAIML1/prompt-enhancer/releases)
 [![GUI](https://img.shields.io/badge/GUI-PySide6%20(Qt%206)-41CD52?logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -32,7 +32,7 @@
 
 ## Features
 
-- **Windows Credential Manager:** API keys are stored in the OS credential vault (`advapi32.dll`), never in plaintext `config.json` (fail-closed; env vars supported as alternative)
+- **OS Credential Storage:** API keys are stored in **Windows Credential Manager** (`advapi32.dll`) on Windows or **Linux Secret Service** (`libsecret` / `secret-tool`) on Linux — never in plaintext `config.json` (fail-closed; env vars supported as alternative)
 - **Secret Guard v3:** `off` / `balanced` / `strict` detection levels with **masked preview dialog** and one-click **Redact & Send** (DB URIs, API keys, OAuth/JWT, SSH/PEM/PuTTY, credential assignments; strict adds email/card/IBAN). Localhost is no longer bypassed silently without explicit opt-in
 - **Deterministic Technical Preservation:** masks fenced code blocks, stack traces, URLs, and file paths with `[[PE_KEEP_N]]` tokens before calling any LLM and restores them verbatim — plus fidelity warnings if identifiers or negative restrictions drop
 - **Fast / Deep Pipeline:** **Fast** (1 LLM call) for everyday tasks or **Deep** (2 calls: structured intent/requirement extraction + prompt construction + ambiguity/assumption notes) for complex specs
@@ -82,7 +82,50 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 `install.ps1` installs runtime dependencies (`PySide6`, `httpx`), creates **Startup** (`--minimized`) and **Start Menu** shortcuts, and launches the app.
 
-### Uninstall
+### Linux (`.deb`, Portable `.tar.gz`, or Source)
+
+**Option A — Debian / Ubuntu (`.deb`):**
+```bash
+sudo apt install ./prompt-enhancer_3.1.0_amd64.deb
+# Optional, for desktop keyring storage:
+sudo apt install libsecret-tools
+```
+
+**Option B — Portable tarball (`.tar.gz`, any x86_64 Linux):**
+```bash
+tar -xzf prompt-enhancer-linux-x86_64.tar.gz
+cd prompt-enhancer-linux-x86_64
+./install.sh          # add --autostart to launch minimized on login
+```
+
+**Option C — Run from source:**
+```bash
+git clone https://github.com/CAFAIML1/prompt-enhancer.git
+cd prompt-enhancer
+./install.sh
+```
+
+**Uninstall (Linux):**
+```bash
+./uninstall.sh
+# or for .deb:
+sudo apt remove prompt-enhancer
+```
+
+**Global shortcut on Linux (X11 / Wayland):**
+Bind `Ctrl+Alt+E` in your desktop settings (GNOME Settings → Keyboard, KDE Shortcuts, Sway, or Hyprland) to:
+```bash
+prompt-enhancer --grab
+```
+The `--grab` flag reads your current X11/Wayland primary selection and triggers enhancement automatically.
+
+**Standalone CLI & MCP:**
+```bash
+prompt-enhancer --version
+prompt-enhancer-mcp        # or: prompt-enhancer --mcp
+```
+
+### Uninstall (Windows)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
@@ -145,19 +188,22 @@ args = ["-m", "prompt_enhancer.mcp_server"]
 Everything can be edited directly in **Settings** (`Ctrl+,`). The template is available in [`config.example.json`](config.example.json).
 
 - **Running from source:** uses `./config.json` (git-ignored).
-- **Running `.exe`:** uses `%APPDATA%\Prompt Enhancer\config.json`.
-- **Portable `.exe` mode:** place a `config.json` next to `Prompt Enhancer.exe` and it takes priority automatically.
-- **Automatic recovery:** v1/v2 configs are migrated cleanly to v3 (plaintext API keys are moved to Windows Credential Manager and removed from `config.json` after read-back verification); corrupt JSON files are backed up to `config.json.bak` and reset safely; writes are atomic (temp file + `os.replace`).
+- **Running packaged binary:** uses `%APPDATA%\Prompt Enhancer\config.json` (Windows) or `$XDG_CONFIG_HOME/prompt-enhancer/config.json` (Linux; `~/.config/prompt-enhancer/config.json`).
+- **Portable mode:** place a `config.json` next to `Prompt Enhancer.exe` or `prompt-enhancer` and it takes priority automatically.
+- **Automatic recovery:** v1/v2 configs are migrated cleanly to v3 (plaintext API keys are moved to the OS credential store and removed from `config.json` after read-back verification); corrupt JSON files are backed up to `config.json.bak` and reset safely; writes are atomic (temp file + `os.replace`).
 
 ## Project Structure
 
 ```text
 prompt-enhancer/
-├── app.pyw                     # Windowed entry point with Win32 crash dialog
+├── app.pyw                     # Primary GUI/CLI entry point (Windows & Linux)
 ├── prompt_enhancer.pyw         # Backwards-compatible v1 launch shim
-├── build_exe.ps1               # PyInstaller .exe builder + shortcut installer
-├── install.ps1                 # Source installer (PySide6, httpx + shortcuts)
-├── uninstall.ps1               # Clean shutdown + shortcut remover
+├── build_exe.ps1               # PyInstaller .exe builder + shortcut installer (Windows)
+├── install.ps1                 # Source installer (Windows)
+├── uninstall.ps1               # Clean shutdown + shortcut remover (Windows)
+├── install.sh                  # Bundle/source installer (Linux)
+├── uninstall.sh                # Clean shutdown + user file remover (Linux)
+├── packaging/linux/            # Freedesktop .desktop entry
 ├── config.example.json         # Clean v3 config template (no secrets)
 ├── pyproject.toml              # Package metadata, Ruff & pytest config
 ├── requirements.txt            # Runtime dependencies (PySide6, httpx)
@@ -189,6 +235,7 @@ prompt-enhancer/
 │   └── win32_hotkey.py         # Win32 hotkey, SendInput, clipboard & wake recovery
 ├── scripts/
 │   ├── build_icon.py           # Multi-resolution .ico generator (16–256 px)
+│   ├── build_linux.sh          # PyInstaller + .tar.gz + .deb builder (Linux)
 │   └── generate_assets.py      # Generates assets/icon.png & screenshot-dark.png
 ├── tests/                      # Offline unit & offscreen Qt GUI tests
 └── .github/                    # CI/Release workflows & issue/PR templates
@@ -213,7 +260,7 @@ pytest -v
 
 ## Security & Privacy
 
-- **OS credential storage:** API keys are stored in **Windows Credential Manager** via `advapi32.dll` (never in plaintext `config.json`), failing closed to environment variables on non-Windows platforms.
+- **OS credential storage:** API keys are stored in **Windows Credential Manager** (`advapi32.dll`) on Windows or **Linux Secret Service** (`libsecret` / `secret-tool` over stdin, never argv) on Linux — never in plaintext `config.json`, failing closed to environment variables if unavailable.
 - **Secret Guard v3:** warns with **masked previews** before sending detected secrets to cloud providers (`off` / `balanced` / `strict`), with explicit `trust_localhost_for_secrets` opt-in.
 - **Endpoint hardening:** `httpx` runs with `follow_redirects=False` and HTTPS-by-default enforcement for remote hosts; Gemini model names are validated and URL-encoded before requests.
 - **Redacted logs & history:** rotating logs and in-memory session history scrub detected secrets; `usage.json` stores numeric counters only.

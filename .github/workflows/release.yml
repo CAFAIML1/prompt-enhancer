@@ -1,4 +1,4 @@
-name: Release Windows EXE
+name: Release (Windows & Linux)
 
 on:
   push:
@@ -42,24 +42,61 @@ jobs:
             --exclude-module numpy `
             --exclude-module PIL `
             app.pyw
-      - name: Generate SHA-256 checksum
-        shell: pwsh
-        run: |
-          $hash = (Get-FileHash "dist\Prompt Enhancer.exe" -Algorithm SHA256).Hash.ToLower()
-          "$hash  Prompt Enhancer.exe" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ascii
-          Get-Content "dist\SHA256SUMS.txt"
-      - name: Upload workflow artifacts
+      - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Prompt-Enhancer-Windows
+          name: dist-windows
+          path: dist/Prompt Enhancer.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 binutils
+      - name: Install Python build dependencies
+        run: pip install -r requirements.txt "pyinstaller>=6.0"
+      - name: Build Linux tarball and .deb package
+        run: bash scripts/build_linux.sh
+      - name: Verify .deb package installation
+        run: |
+          dpkg-deb --info dist/prompt-enhancer_*_amd64.deb
+          dpkg-deb --contents dist/prompt-enhancer_*_amd64.deb
+          sudo apt-get install -y ./dist/prompt-enhancer_*_amd64.deb
+          prompt-enhancer --version
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n' | prompt-enhancer-mcp | grep -q '"serverInfo"'
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
           path: |
-            dist/Prompt Enhancer.exe
-            dist/SHA256SUMS.txt
+            dist/prompt-enhancer-linux-x86_64.tar.gz
+            dist/prompt-enhancer_*_amd64.deb
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist/Prompt Enhancer.exe
-            dist/SHA256SUMS.txt
+          files: release-assets/*
           generate_release_notes: true

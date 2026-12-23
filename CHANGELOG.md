@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-23
+
+### Added
+- **Full Linux desktop support & release artifacts (`.deb` + `.tar.gz`):**
+  - Automated `build-linux` job in `.github/workflows/release.yml` building `prompt-enhancer-linux-x86_64.tar.gz` and `prompt-enhancer_3.1.0_amd64.deb`, smoke-tested (`--version`, `--mcp`, and `apt-get install`) with unified `SHA256SUMS.txt`.
+  - Freedesktop desktop entry (`packaging/linux/prompt-enhancer.desktop`), `install.sh` (bundle & source modes, optional `--autostart`), `uninstall.sh`, and `scripts/build_linux.sh`.
+- **Linux Secret Service (`libsecret` / `secret-tool`) in `credentials.py`:** stores API keys in the desktop keyring via stdin (never argv), failing closed to environment variables if `libsecret-tools` or a D-Bus session bus is unavailable.
+- **XDG Base Directory support:** frozen Linux builds store config under `$XDG_CONFIG_HOME/prompt-enhancer`, logs under `$XDG_STATE_HOME/prompt-enhancer/logs`, usage under `$XDG_DATA_HOME/prompt-enhancer/usage.json`, and autostart under `~/.config/autostart/prompt-enhancer.desktop` (portable `config.json` next to binary still takes precedence).
+- **Linux selection grab & CLI flags:**
+  - `--grab` IPC command grabs X11/Wayland primary selection (`QClipboard.Mode.Selection`) for desktop shortcut binding (`prompt-enhancer --grab`).
+  - `--version` / `-V` and `--mcp` flags work headlessly before creating `QApplication`.
+  - Tray action `Grab selection` (`Взяти виділення` in Ukrainian) on Linux and safe `closeEvent` exit when no system tray is available (e.g., default GNOME).
+- **CI shell syntax check:** `bash -n install.sh uninstall.sh scripts/build_linux.sh` runs on Linux CI runners.
+- **Cross-platform offline tests (`tests/test_linux_support.py`).**
+
+### Fixed
+- `app.pyw` fatal error handler falls back to `stderr` on non-Windows platforms instead of calling Win32 `MessageBoxW`.
+- Settings dialog shows platform-appropriate credential store names, hotkey guidance, and autostart labels.
+
 ## [3.0.0] - 2026-12-23
 
 ### Added

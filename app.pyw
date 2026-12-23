@@ -13,10 +13,13 @@ def _show_fatal_error(exc: BaseException) -> None:
         msg = redact_secrets(raw, level="balanced")
     except Exception:
         msg = raw
-    try:
-        ctypes.windll.user32.MessageBoxW(None, msg, "Prompt Enhancer — Fatal Error", 0x10)
-    except Exception:
-        pass
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.user32.MessageBoxW(None, msg, "Prompt Enhancer — Fatal Error", 0x10)
+        except Exception:
+            pass
+    else:
+        print(f"Prompt Enhancer — Fatal Error:\n{msg}", file=sys.stderr)
 
 
 if __name__ == "__main__":
