@@ -35,7 +35,7 @@ Changelog = "https://github.com/CAFAIML1/prompt-enhancer/blob/main/CHANGELOG.md"
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
-    "pre-commit>=3.7",
+    "pre-commit>=4.6.2",
     "pyinstaller>=6.0",
 ]
 
