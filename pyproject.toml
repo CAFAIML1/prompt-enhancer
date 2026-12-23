@@ -34,7 +34,7 @@ Changelog = "https://github.com/CAFAIML1/prompt-enhancer/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
-    "ruff>=0.6",
+    "ruff>=0.17.8",
     "pre-commit>=3.7",
     "pyinstaller>=6.0",
 ]
