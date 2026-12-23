@@ -25,6 +25,7 @@ _RESUME_EVENTS = {PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC}
 VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN = 0x10, 0x11, 0x12, 0x5B, 0x5C
 VK_C = 0x43
 KEYEVENTF_KEYUP = 0x2
+INPUT_KEYBOARD = 1
 
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
@@ -41,6 +42,21 @@ CONSOLE_CLASSES = {
 if sys.platform == "win32":
     from ctypes import wintypes
 
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class _INPUT_UNION(ctypes.Union):
+        _fields_ = [("ki", _KEYBDINPUT), ("padding", ctypes.c_byte * 32)]
+
+    class _INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("u", _INPUT_UNION)]
+
     user32: Any = ctypes.WinDLL("user32", use_last_error=True)
     user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
     user32.RegisterHotKey.restype = wintypes.BOOL
@@ -48,7 +64,8 @@ if sys.platform == "win32":
     user32.UnregisterHotKey.restype = wintypes.BOOL
     user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
     user32.GetAsyncKeyState.restype = ctypes.c_short
-    user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_void_p]
+    user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
+    user32.SendInput.restype = wintypes.UINT
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
     user32.SetForegroundWindow.restype = wintypes.BOOL
@@ -98,17 +115,23 @@ def parse_hotkey(spec: str) -> tuple[int, int]:
     return mods, vk
 
 
-def wait_modifiers_released(extra_vk: int | None, timeout: float = 1.2) -> None:
-    """Wait until hotkey modifier keys are released before injecting Ctrl+C."""
+def wait_modifiers_released(
+    extra_vk: int | None,
+    timeout: float = 0.45,
+    process_events: Callable[[], None] | None = None,
+) -> None:
+    """Wait briefly until hotkey modifier keys are released before injecting Ctrl+C."""
     if user32 is None:
         return
     keys = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
     if extra_vk:
         keys.append(extra_vk)
-    end = time.time() + timeout
-    while time.time() < end:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
         if not any(user32.GetAsyncKeyState(k) & 0x8000 for k in keys):
             return
+        if process_events is not None:
+            process_events()
         time.sleep(0.015)
 
 
@@ -145,13 +168,21 @@ def force_activate_window(hwnd: int) -> None:
 
 
 def send_ctrl_c() -> None:
-    """Simulate a Ctrl+C keystroke to copy the active selection."""
+    """Simulate a Ctrl+C keystroke using Win32 ``SendInput``."""
     if user32 is None:
         return
-    user32.keybd_event(VK_CONTROL, 0, 0, None)
-    user32.keybd_event(VK_C, 0, 0, None)
-    user32.keybd_event(VK_C, 0, KEYEVENTF_KEYUP, None)
-    user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, None)
+    seq = [
+        (VK_CONTROL, 0),
+        (VK_C, 0),
+        (VK_C, KEYEVENTF_KEYUP),
+        (VK_CONTROL, KEYEVENTF_KEYUP),
+    ]
+    arr = (_INPUT * len(seq))()
+    for idx, (vk, flags) in enumerate(seq):
+        arr[idx].type = INPUT_KEYBOARD
+        arr[idx].u.ki.wVk = vk
+        arr[idx].u.ki.dwFlags = flags
+    user32.SendInput(len(seq), arr, ctypes.sizeof(_INPUT))
 
 
 def snapshot_clipboard(app_clipboard: Any) -> dict[str, Any] | None:
@@ -200,6 +231,7 @@ def grab_selection_text(
     extra_vk: int | None,
     timeout: float = 0.55,
     preserve_clipboard: bool = True,
+    process_events: Callable[[], None] | None = None,
 ) -> str:
     """Copy the current selection from the foreground window and return its text.
 
@@ -209,13 +241,13 @@ def grab_selection_text(
     if user32 is None:
         return ""
     previous = snapshot_clipboard(app_clipboard) if preserve_clipboard else None
-    wait_modifiers_released(extra_vk)
+    wait_modifiers_released(extra_vk, process_events=process_events)
     before = user32.GetClipboardSequenceNumber()
     send_ctrl_c()
-    end = time.time() + timeout
+    end = time.monotonic() + timeout
     captured = ""
     changed = False
-    while time.time() < end:
+    while time.monotonic() < end:
         if user32.GetClipboardSequenceNumber() != before:
             changed = True
             time.sleep(0.05)
@@ -224,6 +256,8 @@ def grab_selection_text(
             except RuntimeError:
                 captured = ""
             break
+        if process_events is not None:
+            process_events()
         time.sleep(0.02)
     if changed and preserve_clipboard and previous is not None:
         restore_clipboard(app_clipboard, previous)
@@ -241,6 +275,7 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
         self.registered = False
         self.vk: int | None = None
         self.current_spec = ""
+        self._desired_spec = ""
 
     def register(self, spec: str) -> tuple[bool, str]:
         """Register or replace the global hotkey. Returns ``(ok, error_message)``."""
@@ -249,11 +284,12 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
         except ValueError as e:
             return False, str(e)
 
+        self._desired_spec = spec
         if user32 is None:
             return False, "Global hotkeys are only supported on Windows."
 
         prev_spec = self.current_spec
-        self.unregister()
+        self.unregister(keep_desired=True)
         ok = bool(user32.RegisterHotKey(self.hwnd, self.hotkey_id, mods | MOD_NOREPEAT, vk))
         if ok:
             self.registered = True
@@ -277,19 +313,22 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
             f"Cannot register hotkey '{spec}' (Win32 error {err}). It may be used by another app.",
         )
 
-    def unregister(self) -> None:
+    def unregister(self, *, keep_desired: bool = False) -> None:
         """Unregister the currently active global hotkey, if any."""
         if user32 is not None and self.registered:
             user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
         self.registered = False
         self.vk = None
         self.current_spec = ""
+        if not keep_desired:
+            self._desired_spec = ""
 
     def reregister(self) -> bool:
-        """Re-register the active hotkey (used after Windows sleep/wake)."""
-        if not self.current_spec:
+        """Re-register the desired hotkey (preserving spec even after transient failure)."""
+        target_spec = self._desired_spec or self.current_spec
+        if not target_spec:
             return False
-        ok, _err = self.register(self.current_spec)
+        ok, _err = self.register(target_spec)
         return ok
 
     def nativeEventFilter(self, eventType: Any, message: Any) -> tuple[bool, int]:  # noqa: N802

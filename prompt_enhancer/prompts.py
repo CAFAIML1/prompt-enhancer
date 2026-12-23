@@ -85,5 +85,5 @@ def build_system_prompt(reply_language: str, mode: str = "auto") -> str:
 def strip_fences(text: str) -> str:
     """Remove a single outer Markdown code fence if the model wrapped the whole output."""
     t = text.strip()
-    m = re.fullmatch(r"```[a-zA-Z]*\n(.*)\n```", t, flags=re.S)
+    m = re.fullmatch(r"```[^\n]*\n(.*?)\n```", t, flags=re.S)
     return m.group(1).strip() if m else t

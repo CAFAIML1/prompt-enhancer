@@ -1,5 +1,8 @@
 # Secrets and local user configuration (NEVER commit!)
 config.json
+usage.json
+profiles/
+logs/
 *.bak
 .env
 .env.*
