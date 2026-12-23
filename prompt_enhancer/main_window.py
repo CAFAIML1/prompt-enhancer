@@ -114,8 +114,8 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(create_app_icon())
-        self.resize(880, 660)
-        self.setMinimumSize(640, 480)
+        self.resize(940, 660)
+        self.setMinimumSize(760, 480)
 
         self._build_ui()
         self._update_provider_pill()
@@ -143,6 +143,7 @@ class MainWindow(QMainWindow):
         self.provider_pill.setObjectName("pillButton")
         self.provider_pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.provider_pill.setToolTip("Click to change provider or model")
+        self.provider_pill.setMinimumWidth(240)
         self.provider_pill.clicked.connect(self.open_settings)
         header.addWidget(self.provider_pill)
 
@@ -627,9 +628,7 @@ class MainWindow(QMainWindow):
         try:
             set_autostart(dlg.autostart_enabled())
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(
-                self, "Autostart Error", f"Could not update startup shortcut:\n{e}"
-            )
+            QMessageBox.warning(self, "Autostart Error", f"Could not update startup shortcut:\n{e}")
 
         self.set_status("Settings saved.", "success")
 
