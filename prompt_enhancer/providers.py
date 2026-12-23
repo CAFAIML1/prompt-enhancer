@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import random
 import time
 import urllib.parse
@@ -13,7 +12,8 @@ from typing import Any
 import httpx
 
 from .cancellation import CancellationToken, RequestCancelledError
-from .config import ENV_API_KEYS
+from .config import effective_api_key
+from .pricing import is_more_expensive
 from .prompts import build_system_prompt, strip_fences
 
 RETRYABLE_CODES = {429, 500, 502, 503, 504}
@@ -87,6 +87,7 @@ class EnhanceResult:
     input_tokens: int | None = None
     output_tokens: int | None = None
     elapsed_sec: float = 0.0
+    fallback_reason: str = ""
 
 
 class ProviderError(RuntimeError):
@@ -257,6 +258,7 @@ def _call_gemini(
     cancel_token: CancellationToken | None = None,
     allow_insecure_http: bool = False,
     trust_localhost: bool = True,
+    max_output_tokens: int = 2048,
 ) -> tuple[str, int | None, int | None]:
     del base_url
     safe_model = _sanitize_gemini_model(model)
@@ -264,7 +266,10 @@ def _call_gemini(
     body = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": source}]}],
-        "generationConfig": {"temperature": temperature},
+        "generationConfig": {
+            "temperature": temperature,
+            "maxOutputTokens": max_output_tokens,
+        },
     }
     data = _post_json(
         url,
@@ -305,6 +310,7 @@ def _call_openai_chat(
     cancel_token: CancellationToken | None = None,
     allow_insecure_http: bool = False,
     trust_localhost: bool = True,
+    max_output_tokens: int = 2048,
 ) -> tuple[str, int | None, int | None]:
     body = {
         "model": model,
@@ -313,6 +319,7 @@ def _call_openai_chat(
             {"role": "user", "content": source},
         ],
         "temperature": temperature,
+        "max_tokens": max_output_tokens,
     }
     data = _post_json(
         url,
@@ -352,6 +359,7 @@ def _call_openai(
     cancel_token: CancellationToken | None = None,
     allow_insecure_http: bool = False,
     trust_localhost: bool = True,
+    max_output_tokens: int = 2048,
 ) -> tuple[str, int | None, int | None]:
     del base_url
     return _call_openai_chat(
@@ -366,6 +374,7 @@ def _call_openai(
         cancel_token=cancel_token,
         allow_insecure_http=allow_insecure_http,
         trust_localhost=trust_localhost,
+        max_output_tokens=max_output_tokens,
     )
 
 
@@ -381,6 +390,7 @@ def _call_openai_compatible(
     cancel_token: CancellationToken | None = None,
     allow_insecure_http: bool = False,
     trust_localhost: bool = True,
+    max_output_tokens: int = 2048,
 ) -> tuple[str, int | None, int | None]:
     root = (base_url or PROVIDER_META["openai_compatible"]["default_base_url"]).rstrip("/")
     url = root if root.endswith("/chat/completions") else f"{root}/chat/completions"
@@ -402,6 +412,7 @@ def _call_openai_compatible(
         cancel_token=cancel_token,
         allow_insecure_http=allow_insecure_http,
         trust_localhost=trust_localhost,
+        max_output_tokens=max_output_tokens,
     )
 
 
@@ -417,6 +428,7 @@ def _call_anthropic(
     cancel_token: CancellationToken | None = None,
     allow_insecure_http: bool = False,
     trust_localhost: bool = True,
+    max_output_tokens: int = 2048,
 ) -> tuple[str, int | None, int | None]:
     del base_url
     url = "https://api.anthropic.com/v1/messages"
@@ -426,7 +438,7 @@ def _call_anthropic(
     }
     body = {
         "model": model,
-        "max_tokens": 2048,
+        "max_tokens": max_output_tokens,
         "system": system_prompt,
         "messages": [{"role": "user", "content": source}],
         "temperature": temperature,
@@ -467,13 +479,7 @@ _CALLERS = {
 
 
 def _resolve_api_key(provider_id: str, pcfg: dict[str, Any]) -> str:
-    key = str(pcfg.get("api_key", "") or "").strip()
-    if key:
-        return key
-    env_name = ENV_API_KEYS.get(provider_id)
-    if env_name:
-        return os.environ.get(env_name, "").strip()
-    return ""
+    return effective_api_key({"providers": {provider_id: pcfg}}, provider_id)
 
 
 def _compute_backoff(attempt: int, retry_after: float | None = None) -> float:
@@ -504,6 +510,12 @@ def _enhance_with_provider(
     cancel_token: CancellationToken | None = None,
     allow_insecure_http: bool = False,
     trust_localhost: bool = True,
+    max_output_tokens: int = 2048,
+    enable_fallback: bool = True,
+    block_expensive_fallback: bool = True,
+    custom_pricing: dict[str, Any] | None = None,
+    system_prompt_override: str | None = None,
+    raw_output: bool = False,
 ) -> EnhanceResult:
     if provider_id not in _CALLERS:
         raise ProviderError(f"Unknown provider: {provider_id}")
@@ -513,21 +525,30 @@ def _enhance_with_provider(
         raise ProviderError(f"Missing API key for {meta['name']}. Open Settings to add your key.")
 
     primary = str(pcfg.get("model", "") or "").strip()
-    fallbacks = pcfg.get("fallback_models", [])
+    fallbacks = pcfg.get("fallback_models", []) if enable_fallback else []
     if isinstance(fallbacks, str):
         fallbacks = [m.strip() for m in fallbacks.split(",") if m.strip()]
+    if block_expensive_fallback and primary:
+        fallbacks = [
+            m for m in fallbacks if not is_more_expensive(m, primary, custom_pricing=custom_pricing)
+        ]
     models = list(dict.fromkeys(m for m in [primary, *fallbacks] if m))
     if not models:
         raise ProviderError(f"No model configured for {meta['name']}.")
 
     base_url = str(pcfg.get("base_url", "") or "").strip()
-    system_prompt = build_system_prompt(reply_language, mode=mode)
+    system_prompt = (
+        system_prompt_override
+        if system_prompt_override is not None
+        else build_system_prompt(reply_language, mode=mode)
+    )
     caller = _CALLERS[provider_id]
     tries = max(1, int(retries_per_model))
     started = time.monotonic()
 
     last_err: ProviderError | None = None
-    for model in models:
+    first_failure_reason = ""
+    for model_idx, model in enumerate(models):
         for attempt in range(tries):
             if cancel_token is not None:
                 cancel_token.raise_if_cancelled()
@@ -543,17 +564,21 @@ def _enhance_with_provider(
                     cancel_token=cancel_token,
                     allow_insecure_http=allow_insecure_http,
                     trust_localhost=trust_localhost,
+                    max_output_tokens=max_output_tokens,
                 )
                 return EnhanceResult(
-                    text=strip_fences(raw),
+                    text=raw if raw_output else strip_fences(raw),
                     model=model,
                     provider=provider_id,
                     input_tokens=in_tok,
                     output_tokens=out_tok,
                     elapsed_sec=time.monotonic() - started,
+                    fallback_reason=first_failure_reason if model_idx > 0 else "",
                 )
             except ProviderError as e:
                 last_err = e
+                if not first_failure_reason and model_idx == 0:
+                    first_failure_reason = f"{model} failed ({e.code or 'error'})"
                 if e.code == 404:
                     if on_status:
                         on_status(f"{model} unavailable (404), switching...")
@@ -579,6 +604,8 @@ def enhance_prompt_detailed(
     mode: str | None = None,
     provider_override: str | None = None,
     cancel_token: CancellationToken | None = None,
+    system_prompt_override: str | None = None,
+    raw_output: bool = False,
 ) -> EnhanceResult:
     """Rewrite a UA/RU task description and return structured result with token usage."""
     provider_id = provider_override or cfg.get("active_provider", "gemini")
@@ -597,6 +624,12 @@ def enhance_prompt_detailed(
         cancel_token=cancel_token,
         allow_insecure_http=bool(cfg.get("allow_insecure_http", False)),
         trust_localhost=bool(cfg.get("trust_localhost", True)),
+        max_output_tokens=int(cfg.get("max_output_tokens", 2048)),
+        enable_fallback=bool(cfg.get("enable_fallback", True)),
+        block_expensive_fallback=bool(cfg.get("block_expensive_fallback", True)),
+        custom_pricing=cfg.get("custom_pricing"),
+        system_prompt_override=system_prompt_override,
+        raw_output=raw_output,
     )
 
 

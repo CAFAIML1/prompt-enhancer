@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-23
+
+### Added
+- **Windows Credential Manager (`prompt_enhancer/credentials.py`):** stores API keys securely via `advapi32.dll` (`CredReadW`/`CredWriteW`/`CredDeleteW`) with fail-closed behavior and verified `v1/v2 → v3` migration that strips plaintext keys from `config.json`.
+- **Prompt Engineering Engine 3.0 (`preserver.py`, `pipeline.py`, `evaluator.py`):**
+  - Deterministic placeholder protection and verbatim restoration for fenced code blocks, stack traces, URLs, and Windows/Unix file paths.
+  - Optional **Fast** (1 call) and **Deep** (2 calls: structured JSON analysis + prompt construction + deterministic fidelity check) pipeline modes.
+  - Deterministic offline quality evaluator and 9-category regression dataset (`tests/eval_dataset.json`).
+- **Modular Profile System (`profiles.py`, `profile_editor.py`):** 10 built-in versioned profiles (**General Assistant**, **Software Engineering**, **Coding Agent**, **Unity Game Development**, **AI Agent Orchestration**, **Research & Analysis**, **Technical Documentation**, **Creative Direction**, **Translate Only**, **Concise**) plus custom user JSON CRUD, import, and export.
+- **Cost Management & Controlled Fallback (`pricing.py`, `usage_store.py`):** script-aware token estimates, indicative cost estimates, `max_output_tokens` across all providers, per-request/daily/monthly budgets (numeric-only `usage.json`), `enable_fallback`, and `block_expensive_fallback`.
+- **Secret Guard v3 (`security.py`, `secret_dialog.py`):** `off`/`balanced`/`strict` levels, masked fragment preview dialog, DB URIs, credential assignments, Slack/Stripe/HuggingFace/Telegram/SSH/PuTTY keys, Luhn-checked payment cards & emails/IBANs in `strict`, and explicit `trust_localhost_for_secrets` opt-in.
+- **Ukrainian & English Localization (`i18n.py`):** instant `EN` / `UK` interface switching including tray menu.
+- **Redacting Rotating Logging (`logging_setup.py`):** scrubs secrets from rotating log files and fatal crash dialogs.
+- **MCP v3:** `list_profiles`, `pipeline_mode`, and Secret Guard v3 integrated into `prompt_enhancer.mcp_server`.
+
+### Fixed
+- Upgraded simulated `Ctrl+C` from legacy `keybd_event` to Win32 `SendInput` with non-freezing modifier waits.
+- Preserved desired hotkey spec on transient `RegisterHotKey` wake failures so future resume events retry cleanly.
+- Broadened `strip_fences()` to support info strings with `-`, `+`, and spaces (e.g. `` ```c++ ``, `` ```plain-text ``).
+- Persisted `profile_id`, `pipeline_mode`, `reply_language`, and window/splitter geometry across restarts.
+- Sanitized in-memory session history entries even after "Send anyway".
+- Slimmed PyInstaller `.exe` builds by excluding unused optional packages (`pygments`, `numpy`, `PIL`).
+
+### Migration (`v2 → v3`)
+- On first launch of `v3.0.0`, existing plaintext `api_key` values in `config.json` are automatically migrated into Windows Credential Manager and removed from JSON after read-back verification.
+- Legacy `prompt_mode` maps automatically (`auto → general`, `coding → coding_agent`).
+- Non-Windows users should provide keys via environment variables (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
+
 ## [2.2.0] - 2026-12-23
 
 ### Added

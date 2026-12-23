@@ -31,6 +31,8 @@ def test_build_system_prompt_none_or_empty():
 
 def test_strip_fences_removes_wrapping_code_fence():
     assert strip_fences("```markdown\nHello world\n```") == "Hello world"
+    assert strip_fences("```c++\nint x = 1;\n```") == "int x = 1;"
+    assert strip_fences("```plain-text\nLine 1\nLine 2\n```") == "Line 1\nLine 2"
     assert strip_fences("```\nLine 1\nLine 2\n```") == "Line 1\nLine 2"
 
 

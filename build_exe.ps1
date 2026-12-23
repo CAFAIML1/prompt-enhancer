@@ -58,6 +58,9 @@ Write-Host "Building standalone executable..."
     --exclude-module PySide6.QtSql `
     --exclude-module PySide6.QtPdf `
     --exclude-module tkinter `
+    --exclude-module pygments `
+    --exclude-module numpy `
+    --exclude-module PIL `
     app.pyw
 
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }

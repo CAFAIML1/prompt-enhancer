@@ -1,0 +1,74 @@
+[
+  {
+    "id": "everyday",
+    "category": "simple",
+    "profile_id": "general",
+    "source": "Поясни простими словами різницю між TCP і UDP з двома прикладами.",
+    "expected_terms": ["TCP", "UDP"],
+    "expected_reply_language": "Ukrainian"
+  },
+  {
+    "id": "software_engineering",
+    "category": "engineering",
+    "profile_id": "software_engineering",
+    "source": "Додай retry з exponential backoff для `fetch_orders` у `C:\\src\\orders\\client.py` при HTTP 429 і 503. Не змінюй публічний інтерфейс функції.",
+    "expected_terms": ["fetch_orders", "429", "503"],
+    "expected_reply_language": "Ukrainian"
+  },
+  {
+    "id": "unity_gamedev",
+    "category": "unity",
+    "profile_id": "unity_gamedev",
+    "source": "Оптимізуй `EnemySpawner.cs` у Unity 6 URP, щоб не було GC allocations у `Update()`. Використовуй object pooling.",
+    "expected_terms": ["EnemySpawner.cs", "URP", "Update()"],
+    "expected_reply_language": "Ukrainian"
+  },
+  {
+    "id": "debugging_stacktrace",
+    "category": "debugging",
+    "profile_id": "coding_agent",
+    "source": "Допоможи виправити цю помилку:\nTraceback (most recent call last):\n  File \"app.py\", line 42, in run\n    return data['items'][0]\nKeyError: 'items'",
+    "expected_terms": ["KeyError: 'items'", "app.py"],
+    "expected_reply_language": "Ukrainian"
+  },
+  {
+    "id": "research",
+    "category": "research",
+    "profile_id": "research_analysis",
+    "source": "Порівняй SQLite WAL і DuckDB для локальної аналітики логів на https://sqlite.org/wal.html та наведи обмеження кожного.",
+    "expected_terms": ["SQLite", "DuckDB", "https://sqlite.org/wal.html"],
+    "expected_reply_language": "Ukrainian"
+  },
+  {
+    "id": "creative_direction",
+    "category": "creative",
+    "profile_id": "creative_direction",
+    "source": "Придумай візуальний концепт та атмосферу для інді-хоррору в закинутій карпатській метеостанції. Без дешевих скрімерів.",
+    "expected_terms": [],
+    "expected_reply_language": "Ukrainian"
+  },
+  {
+    "id": "agent_orchestration",
+    "category": "orchestration",
+    "profile_id": "agent_orchestration",
+    "source": "Спроєктуй workflow із трьох агентів: Researcher, Implementer і Verifier. Verifier не повинен редагувати код.",
+    "expected_terms": ["Researcher", "Implementer", "Verifier"],
+    "expected_reply_language": "Ukrainian"
+  },
+  {
+    "id": "contradictory",
+    "category": "ambiguity",
+    "profile_id": "general",
+    "source": "Зроби максимально детальний звіт на 20 сторінок, але щоб він помістився в одне коротке речення.",
+    "expected_terms": [],
+    "expected_reply_language": "Ukrainian"
+  },
+  {
+    "id": "code_with_secret_like_string",
+    "category": "security",
+    "profile_id": "coding_agent",
+    "source": "Перевір цей сніпет у `/etc/app/config.yaml`:\n```yaml\napi_key: <REDACTED_API_KEY>\n```\nНе додавай нових залежностей.",
+    "expected_terms": ["/etc/app/config.yaml", "<REDACTED_API_KEY>"],
+    "expected_reply_language": "Ukrainian"
+  }
+]

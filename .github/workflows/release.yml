@@ -38,6 +38,9 @@ jobs:
             --exclude-module PySide6.QtSql `
             --exclude-module PySide6.QtPdf `
             --exclude-module tkinter `
+            --exclude-module pygments `
+            --exclude-module numpy `
+            --exclude-module PIL `
             app.pyw
       - name: Generate SHA-256 checksum
         shell: pwsh

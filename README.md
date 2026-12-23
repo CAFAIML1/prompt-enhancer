@@ -32,14 +32,14 @@
 
 ## Features
 
-- **Native Desktop GUI (`PySide6 / Qt 6`)** with **Dark** (default) and **Light** themes
-- **Global Hotkey (`Ctrl+Alt+E`)** with **sleep/wake auto-recovery** (`WM_POWERBROADCAST`) that grabs selected text from non-terminal apps (skips Windows Terminal, `cmd`, PowerShell, and `mintty`)
-- **Silent Clipboard Preservation:** automatically saves and restores your existing clipboard (`text`, `HTML`, `URLs`, `images`) after grabbing selected text
-- **Secret Guard:** detects API keys, private keys, GitHub tokens, AWS keys, and JWTs before sending to cloud providers, offering one-click **Redact & Send** (automatically skipped for local `localhost` / `127.0.0.1` models)
-- **Prompt Modes:** switch between **Auto**, **Coding Agent**, **Translate Only**, and **Concise** right in the header
-- **Live Feedback & Cancel:** indeterminate progress bar, elapsed timer, and one-click **Cancel** so you never wonder if the app froze
-- **In-Memory Session History:** restore any of your last 20 rewrites from the `History` menu (never saved to disk)
-- **System Tray Icon** with `Open`, `Settings...`, and `Quit` menu + single-instance IPC (`QLocalServer`)
+- **Windows Credential Manager:** API keys are stored in the OS credential vault (`advapi32.dll`), never in plaintext `config.json` (fail-closed; env vars supported as alternative)
+- **Secret Guard v3:** `off` / `balanced` / `strict` detection levels with **masked preview dialog** and one-click **Redact & Send** (DB URIs, API keys, OAuth/JWT, SSH/PEM/PuTTY, credential assignments; strict adds email/card/IBAN). Localhost is no longer bypassed silently without explicit opt-in
+- **Deterministic Technical Preservation:** masks fenced code blocks, stack traces, URLs, and file paths with `[[PE_KEEP_N]]` tokens before calling any LLM and restores them verbatim — plus fidelity warnings if identifiers or negative restrictions drop
+- **Fast / Deep Pipeline:** **Fast** (1 LLM call) for everyday tasks or **Deep** (2 calls: structured intent/requirement extraction + prompt construction + ambiguity/assumption notes) for complex specs
+- **10 Modular Profiles + Editor:** built-in profiles for **General Assistant**, **Software Engineering**, **Coding Agent**, **Unity Game Dev**, **AI Agent Orchestration**, **Research & Analysis**, **Technical Docs**, **Creative Direction**, **Translate Only**, and **Concise** — plus custom JSON create/edit/import/export
+- **Cost Management & Controlled Fallback:** pre-flight `~estimate` tokens/cost, real API token usage, `max_output_tokens`, per-request/daily/monthly budgets (`usage.json` stores numbers only), `enable_fallback`, and `block_expensive_fallback`
+- **Localization (`EN` / `UK`):** switch interface language between English and Ukrainian instantly in Settings
+- **Native Desktop GUI (`PySide6 / Qt 6`)** with **Dark** (default) and **Light** themes, persistent window/splitter geometry, `Retry`, `Cancel` (real socket close via `httpx`), progress bar, and secret-sanitized in-memory `History`
 - **Modular LLM Providers** (powered by **`httpx`** with real socket cancellation, redirect blocking, HTTPS-by-default enforcement, exponential backoff + jitter, `Retry-After`, and real token usage display):
   - **Gemini** (default, fast `gemini-flash-lite-latest` with free tier available)
   - **OpenAI** (`gpt-4o-mini`, `gpt-4.1-mini`, etc.)
@@ -164,18 +164,29 @@ prompt-enhancer/
 ├── requirements-dev.txt        # Dev dependencies (pytest, ruff, pre-commit, pyinstaller)
 ├── prompt_enhancer/
 │   ├── __main__.py             # Allows `python -m prompt_enhancer`
-│   ├── app.py                  # Bootstrap, single-instance IPC, system tray
+│   ├── app.py                  # Bootstrap, logging, single-instance IPC, tray
 │   ├── cancellation.py         # CancellationToken with active socket closer
-│   ├── config.py               # v2 schema, migration, atomic I/O, autostart
+│   ├── config.py               # v3 schema, vault migration, atomic I/O, autostart
+│   ├── credentials.py          # Win32 Credential Manager (fail-closed)
+│   ├── evaluator.py            # Offline deterministic prompt quality evaluator
+│   ├── i18n.py                 # English / Ukrainian UI translations
 │   ├── icons.py                # Programmatic vector app icon
-│   ├── main_window.py          # Main editor window & async EnhanceWorker
+│   ├── logging_setup.py        # Rotating logs with secret redaction filter
+│   ├── main_window.py          # Main window, profiles, Fast/Deep, cost & notes UI
 │   ├── mcp_server.py           # Stdio MCP server (JSON-RPC 2.0)
-│   ├── prompts.py              # System prompt templates & cleanup helpers
+│   ├── pipeline.py             # Fast (1-call) & Deep (2-call) orchestration
+│   ├── preserver.py            # Deterministic code/path/URL/traceback preserver
+│   ├── pricing.py              # Script-aware token/cost estimator & fallback guard
+│   ├── profile_editor.py       # Profile CRUD & JSON import/export dialog
+│   ├── profiles.py             # 10 versioned built-in + custom profile store
+│   ├── prompts.py              # Legacy prompt helpers & fence cleanup
 │   ├── providers.py            # httpx adapters (Gemini, OpenAI, Anthropic, Local)
-│   ├── security.py             # Secret Guard detection, redaction & local check
-│   ├── settings_dialog.py      # 2-tab Settings UI + connection tester
+│   ├── secret_dialog.py        # Masked Secret Guard preview dialog
+│   ├── security.py             # Secret Guard v3 (levels, Luhn, redaction)
+│   ├── settings_dialog.py      # 4-tab Settings (Keys, Security, Cost, General)
 │   ├── styles.py               # Dark & Light QSS stylesheets
-│   └── win32_hotkey.py         # Win32 hotkey, selection grabber & focus helpers
+│   ├── usage_store.py          # Daily/monthly numeric budget tracker
+│   └── win32_hotkey.py         # Win32 hotkey, SendInput, clipboard & wake recovery
 ├── scripts/
 │   ├── build_icon.py           # Multi-resolution .ico generator (16–256 px)
 │   └── generate_assets.py      # Generates assets/icon.png & screenshot-dark.png

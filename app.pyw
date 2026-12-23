@@ -6,7 +6,13 @@ import traceback
 
 
 def _show_fatal_error(exc: BaseException) -> None:
-    msg = f"{exc}\n\n{traceback.format_exc()}"[:1800]
+    raw = f"{exc}\n\n{traceback.format_exc()}"[:1800]
+    try:
+        from prompt_enhancer.security import redact_secrets
+
+        msg = redact_secrets(raw, level="balanced")
+    except Exception:
+        msg = raw
     try:
         ctypes.windll.user32.MessageBoxW(None, msg, "Prompt Enhancer — Fatal Error", 0x10)
     except Exception:

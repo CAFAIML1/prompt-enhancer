@@ -1,4 +1,4 @@
-"""Configuration schema, v1->v2 migration, atomic I/O, and Windows autostart helpers."""
+"""Configuration schema v3, secure credential migration, atomic I/O, and autostart helpers."""
 
 from __future__ import annotations
 
@@ -13,8 +13,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .credentials import get_credential, is_credential_store_available, set_credential
+
 APP_NAME = "Prompt Enhancer"
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+LEGACY_MODE_ALIASES = {
+    "auto": "general",
+    "coding": "coding_agent",
+    "translate": "translate",
+    "concise": "concise",
+}
 
 
 def is_frozen() -> bool:
@@ -46,22 +55,33 @@ ENV_API_KEYS = {
 }
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "version": 2,
+    "version": 3,
     "active_provider": "gemini",
+    "language": "en",
     "hotkey": "ctrl+alt+e",
     "reply_language": "auto",
-    "prompt_mode": "auto",
+    "profile_id": "general",
+    "pipeline_mode": "fast",
     "preserve_clipboard": True,
     "secret_guard": True,
+    "secret_guard_level": "balanced",
+    "trust_localhost_for_secrets": False,
     "allow_insecure_http": False,
     "trust_localhost": True,
     "temperature": 0.3,
+    "max_output_tokens": 2048,
     "timeout_sec": 20,
     "retries_per_model": 2,
+    "enable_fallback": True,
+    "block_expensive_fallback": True,
+    "max_cost_per_request_usd": 0.05,
+    "daily_budget_usd": 0.0,
+    "monthly_budget_usd": 0.0,
+    "custom_pricing": {},
+    "window_geometry": {},
     "theme": "dark",
     "providers": {
         "gemini": {
-            "api_key": "",
             "model": "gemini-flash-lite-latest",
             "fallback_models": [
                 "gemini-3.5-flash-lite",
@@ -70,18 +90,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
             ],
         },
         "openai": {
-            "api_key": "",
             "model": "gpt-4o-mini",
             "fallback_models": [],
         },
         "anthropic": {
-            "api_key": "",
             "model": "claude-haiku-4-5",
             "fallback_models": [],
         },
         "openai_compatible": {
             "base_url": "http://localhost:11434/v1",
-            "api_key": "",
             "model": "qwen2.5:7b",
             "fallback_models": [],
         },
@@ -90,7 +107,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 
 def default_config() -> dict[str, Any]:
-    """Return a deep copy of the default v2 configuration."""
+    """Return a deep copy of the default v3 configuration (no plaintext keys)."""
     return copy.deepcopy(DEFAULT_CONFIG)
 
 
@@ -105,16 +122,67 @@ def _clamp_number(value: Any, low: float, high: float, default: float) -> float:
 def _clamp_settings(cfg: dict[str, Any]) -> dict[str, Any]:
     """Clamp numeric configuration values to safe operational bounds."""
     cfg["temperature"] = _clamp_number(cfg.get("temperature"), 0.0, 2.0, 0.3)
+    cfg["max_output_tokens"] = int(_clamp_number(cfg.get("max_output_tokens"), 128, 16384, 2048))
     cfg["timeout_sec"] = int(_clamp_number(cfg.get("timeout_sec"), 1, 300, 20))
     cfg["retries_per_model"] = int(_clamp_number(cfg.get("retries_per_model"), 1, 10, 2))
+    cfg["max_cost_per_request_usd"] = _clamp_number(
+        cfg.get("max_cost_per_request_usd"), 0.0, 100.0, 0.05
+    )
+    cfg["daily_budget_usd"] = _clamp_number(cfg.get("daily_budget_usd"), 0.0, 10000.0, 0.0)
+    cfg["monthly_budget_usd"] = _clamp_number(cfg.get("monthly_budget_usd"), 0.0, 100000.0, 0.0)
     return cfg
 
 
-def _migrate_v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
+def _strip_secrets(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Remove plaintext ``api_key`` fields and private runtime keys before saving."""
+    clean = {k: v for k, v in cfg.items() if not k.startswith("_")}
+    providers = clean.get("providers")
+    if isinstance(providers, dict):
+        for pdata in providers.values():
+            if isinstance(pdata, dict):
+                pdata.pop("api_key", None)
+    return clean
+
+
+def _migrate_plaintext_key(provider_id: str, key: str, warnings: list[str]) -> bool:
+    """Move a plaintext API key into the OS credential store and verify read-back."""
+    if not key:
+        return True
+    if not is_credential_store_available():
+        warnings.append(
+            f"Could not migrate API key for '{provider_id}' because the OS credential store "
+            "is unavailable. Set it via environment variable instead."
+        )
+        return False
+    try:
+        set_credential(provider_id, key)
+        if get_credential(provider_id) != key:
+            warnings.append(
+                f"Credential verification failed while migrating API key for '{provider_id}'."
+            )
+            return False
+    except Exception as exc:  # noqa: BLE001
+        warnings.append(f"Failed to migrate API key for '{provider_id}': {exc}")
+        return False
+    return True
+
+
+def _normalize_profile_id(raw_cfg: dict[str, Any]) -> str:
+    pid = str(raw_cfg.get("profile_id", "") or "").strip()
+    if pid:
+        return pid
+    legacy = str(raw_cfg.get("prompt_mode", "auto") or "auto").strip()
+    return LEGACY_MODE_ALIASES.get(legacy, "general")
+
+
+def _migrate_v1_to_v3(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str], bool]:
     cfg = default_config()
+    warnings: list[str] = []
+    migrated_all = True
+
     gem = cfg["providers"]["gemini"]
-    if "api_key" in raw:
-        gem["api_key"] = str(raw["api_key"] or "")
+    if raw.get("api_key"):
+        migrated_all = _migrate_plaintext_key("gemini", str(raw["api_key"]).strip(), warnings)
     if raw.get("model"):
         gem["model"] = str(raw["model"])
     if isinstance(raw.get("fallback_models"), list):
@@ -130,24 +198,40 @@ def _migrate_v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
     ):
         if key in raw and raw[key] is not None:
             cfg[key] = raw[key]
-    return _clamp_settings(cfg)
+    cfg["profile_id"] = _normalize_profile_id(raw)
+    return _clamp_settings(cfg), warnings, migrated_all
 
 
-def _merge_v2(raw: dict[str, Any]) -> dict[str, Any]:
+def _merge_v2_or_v3(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str], bool, bool]:
+    """Merge v2/v3 JSON into defaults. Returns (cfg, warnings, had_plaintext_keys, migrated_all)."""
     cfg = default_config()
+    warnings: list[str] = []
+    had_plaintext = False
+    migrated_all = True
+
     for key, val in raw.items():
         if key == "providers" and isinstance(val, dict):
             for pid, pdata in val.items():
                 if not isinstance(pdata, dict):
                     continue
+                cleaned = dict(pdata)
+                plain_key = str(cleaned.pop("api_key", "") or "").strip()
+                if plain_key:
+                    had_plaintext = True
+                    ok = _migrate_plaintext_key(pid, plain_key, warnings)
+                    if not ok:
+                        migrated_all = False
                 if pid in cfg["providers"]:
-                    cfg["providers"][pid].update(pdata)
+                    cfg["providers"][pid].update(cleaned)
                 else:
-                    cfg["providers"][pid] = dict(pdata)
-        else:
+                    cfg["providers"][pid] = cleaned
+        elif key == "prompt_mode":
+            if "profile_id" not in raw:
+                cfg["profile_id"] = LEGACY_MODE_ALIASES.get(str(val), "general")
+        elif not key.startswith("_"):
             cfg[key] = val
 
-    # Ensure fallback_models is always a list of non-empty strings
+    # Normalize fallback_models
     for pdata in cfg["providers"].values():
         fb = pdata.get("fallback_models", [])
         if isinstance(fb, str):
@@ -161,13 +245,28 @@ def _merge_v2(raw: dict[str, Any]) -> dict[str, Any]:
         cfg["active_provider"] = "gemini"
     if cfg.get("theme") not in ("dark", "light"):
         cfg["theme"] = "dark"
-    if cfg.get("prompt_mode") not in ("auto", "coding", "translate", "concise"):
-        cfg["prompt_mode"] = "auto"
+    if cfg.get("language") not in ("en", "uk"):
+        cfg["language"] = "en"
+    if cfg.get("pipeline_mode") not in ("fast", "deep"):
+        cfg["pipeline_mode"] = "fast"
+    if cfg.get("secret_guard_level") not in ("off", "balanced", "strict"):
+        cfg["secret_guard_level"] = "balanced"  # noqa: S105
+    if not isinstance(cfg.get("custom_pricing"), dict):
+        cfg["custom_pricing"] = {}
+    if not isinstance(cfg.get("window_geometry"), dict):
+        cfg["window_geometry"] = {}
+
+    cfg["profile_id"] = _normalize_profile_id(cfg)
     cfg["preserve_clipboard"] = bool(cfg.get("preserve_clipboard", True))
     cfg["secret_guard"] = bool(cfg.get("secret_guard", True))
+    cfg["trust_localhost_for_secrets"] = bool(cfg.get("trust_localhost_for_secrets", False))
     cfg["allow_insecure_http"] = bool(cfg.get("allow_insecure_http", False))
     cfg["trust_localhost"] = bool(cfg.get("trust_localhost", True))
-    return _clamp_settings(cfg)
+    cfg["enable_fallback"] = bool(cfg.get("enable_fallback", True))
+    cfg["block_expensive_fallback"] = bool(cfg.get("block_expensive_fallback", True))
+    cfg["version"] = 3
+
+    return _clamp_settings(cfg), warnings, had_plaintext, migrated_all
 
 
 def _backup_corrupt_config(target: Path) -> None:
@@ -177,7 +276,7 @@ def _backup_corrupt_config(target: Path) -> None:
 
 
 def load_config(path: Path | str | None = None) -> dict[str, Any]:
-    """Load configuration, migrating v1 files and recovering from corrupt JSON."""
+    """Load configuration, migrating v1/v2 keys into the OS credential store."""
     target = Path(path) if path is not None else resolve_config_path()
     if not target.exists():
         cfg = default_config()
@@ -200,19 +299,27 @@ def load_config(path: Path | str | None = None) -> dict[str, Any]:
         return cfg
 
     if "providers" not in raw:
-        cfg = _migrate_v1_to_v2(raw)
-        save_config(cfg, target)
+        cfg, warnings, migrated_all = _migrate_v1_to_v3(raw)
+        if warnings:
+            cfg["_migration_warnings"] = warnings
+        if migrated_all:
+            save_config(cfg, target)
         return cfg
 
-    return _merge_v2(raw)
+    cfg, warnings, had_plaintext, migrated_all = _merge_v2_or_v3(raw)
+    if warnings:
+        cfg["_migration_warnings"] = warnings
+    if ((had_plaintext and migrated_all) or raw.get("version", 0) < 3) and migrated_all:
+        save_config(cfg, target)
+    return cfg
 
 
 def save_config(cfg: dict[str, Any], path: Path | str | None = None) -> None:
-    """Atomically write configuration as UTF-8 JSON (temp file + ``os.replace``)."""
+    """Atomically write non-sensitive v3 configuration as UTF-8 JSON."""
     target = Path(path) if path is not None else resolve_config_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    to_save = _clamp_settings(copy.deepcopy(cfg))
-    to_save["version"] = 2
+    to_save = _clamp_settings(_strip_secrets(copy.deepcopy(cfg)))
+    to_save["version"] = 3
 
     fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".config.", suffix=".tmp")
     try:
@@ -229,15 +336,18 @@ def save_config(cfg: dict[str, Any], path: Path | str | None = None) -> None:
 
 
 def effective_api_key(cfg: dict[str, Any], provider_id: str) -> str:
-    """Return the configured API key for a provider, falling back to its env var."""
-    pcfg = cfg.get("providers", {}).get(provider_id, {})
-    key = str(pcfg.get("api_key", "") or "").strip()
-    if key:
-        return key
+    """Resolve API key: OS credential store -> environment variable -> in-memory override."""
+    with contextlib.suppress(Exception):
+        stored = get_credential(provider_id)
+        if stored:
+            return stored
     env_name = ENV_API_KEYS.get(provider_id)
     if env_name:
-        return os.environ.get(env_name, "").strip()
-    return ""
+        env_val = os.environ.get(env_name, "").strip()
+        if env_val:
+            return env_val
+    pcfg = cfg.get("providers", {}).get(provider_id, {})
+    return str(pcfg.get("api_key", "") or "").strip()
 
 
 # ---------------------------------------------------------------------------

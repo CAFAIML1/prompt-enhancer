@@ -4,21 +4,14 @@
 
 If you discover a security vulnerability in **Prompt Enhancer**, please **do not** open a public issue with sensitive details.
 
-Instead, report it privately via GitHub's **Security Advisories** ("Report a vulnerability" in the repository's **Security** tab), or contact the maintainer directly. Include:
+Instead, report it privately via GitHub's **Security Advisories** ("Report a vulnerability" in the repository's **Security** tab). Include steps to reproduce, impact, OS/Python/Prompt Enhancer version, and redact any secrets.
 
-- A description of the issue and its potential impact.
-- Steps to reproduce or a minimal proof of concept.
-- Your OS, Python version, and Prompt Enhancer version (source or `.exe`).
+## Security Architecture (v3.0)
 
-You can expect an initial response as soon as possible, and coordinated disclosure once a fix is ready.
-
-## Privacy & Local Security Model
-
-- **Direct API calls only:** Prompt Enhancer sends text strictly to the LLM endpoint you configure (Gemini, OpenAI, Anthropic, or your chosen OpenAI-compatible URL). There is no telemetry, analytics, or proxy server.
-- **Local secret storage:** API keys are stored locally in `config.json` (or `%APPDATA%\Prompt Enhancer\config.json` for `.exe` builds) and can alternatively be supplied via environment variables (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
-- **Endpoint hardening:** Only `http://` and `https://` URLs are allowed for custom OpenAI-compatible endpoints, and Gemini model names are validated and URL-encoded before building request URLs.
-- **Terminal safety:** Global hotkey auto-copy skips known terminal window classes so `Ctrl+C` never terminates running CLI commands.
-
-## Never Commit Your Config
-
-`config.json` is listed in `.gitignore`. Always verify `git status` before pushing changes and use `config.example.json` as a template.
+- **OS Credential Storage:** API keys are stored in **Windows Credential Manager** via `advapi32.dll` (`CredReadW` / `CredWriteW` / `CredDeleteW`) — never in plaintext `config.json`. On non-Windows platforms or if the credential store is unavailable, Prompt Enhancer **fails closed** and requires environment variables (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
+- **Migration from v1/v2:** On first startup, existing plaintext keys in `config.json` are migrated to Windows Credential Manager and removed from JSON *only after* verified read-back.
+- **No silent secret bypass:** Secret Guard (`off` / `balanced` / `strict`) warns with **masked previews** before sending detected secrets to cloud providers. Localhost endpoints are **not** bypassed silently unless `trust_localhost_for_secrets` is explicitly enabled.
+- **Detection limitations:** Secret Guard is regex- and heuristic-based; it reduces accidental leaks but **cannot guarantee detection of every possible secret format**.
+- **Endpoint hardening:** `httpx.Client` runs with `follow_redirects=False` so API credentials are never forwarded across unexpected `3xx` redirects. Plain `http://` is rejected for remote hosts unless `allow_insecure_http` is explicitly enabled. Gemini model names are validated and URL-encoded before building URLs.
+- **Log & history sanitization:** Rotating logs (`logs/prompt_enhancer.log` / `%APPDATA%\Prompt Enhancer\logs`) and in-memory session history automatically scrub detected secrets. Usage tracking (`usage.json`) stores only numeric daily/monthly counters — never prompt text.
+- **Direct API calls only:** Zero telemetry, analytics, proxy servers, or mandatory local AI downloads.
