@@ -15,20 +15,22 @@ from .profiles import ProfileStore, build_profile_system_prompt
 from .prompts import strip_fences
 from .providers import enhance_prompt_detailed
 
-_ANALYSIS_SYSTEM_PROMPT = """You are a requirements analyst. Analyze the user's Ukrainian or Russian task description and return ONLY a valid JSON object with these keys:
-- "objective": string (concise English statement of the core goal)
-- "mandatory_requirements": list of strings
-- "optional_requirements": list of strings
-- "constraints": list of strings
-- "prohibited_actions": list of strings
-- "ambiguities": list of strings (missing info or contradictions that materially affect the result)
-- "assumptions": list of strings (safe explicit assumptions if minor details are unspecified)
-- "complexity": "simple" | "medium" | "complex"
-
-Rules:
-- Preserve any placeholder token matching [[PE_KEEP_N]] verbatim.
-- Do NOT invent requirements the user did not state.
-- Output ONLY raw JSON (no prose or markdown)."""
+_ANALYSIS_SYSTEM_PROMPT = (
+    "You are a requirements analyst. Analyze the user's Ukrainian or Russian task description "
+    "and return ONLY a valid JSON object with these keys:\n"
+    '- "objective": string (concise English statement of the core goal)\n'
+    '- "mandatory_requirements": list of strings\n'
+    '- "optional_requirements": list of strings\n'
+    '- "constraints": list of strings\n'
+    '- "prohibited_actions": list of strings\n'
+    '- "ambiguities": list of strings (missing info or contradictions)\n'
+    '- "assumptions": list of strings (safe explicit assumptions)\n'
+    '- "complexity": "simple" | "medium" | "complex"\n\n'
+    "Rules:\n"
+    "- Preserve any placeholder token matching [[PE_KEEP_N]] verbatim.\n"
+    "- Do NOT invent requirements the user did not state.\n"
+    "- Output ONLY raw JSON (no prose or markdown)."
+)
 
 
 @dataclass(frozen=True)

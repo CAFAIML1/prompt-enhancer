@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import random
 import time
 import urllib.parse
@@ -13,7 +12,7 @@ from typing import Any
 import httpx
 
 from .cancellation import CancellationToken, RequestCancelledError
-from .config import ENV_API_KEYS, effective_api_key
+from .config import effective_api_key
 from .pricing import is_more_expensive
 from .prompts import build_system_prompt, strip_fences
 

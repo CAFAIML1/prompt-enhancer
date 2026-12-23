@@ -1,6 +1,7 @@
-"""Offscreen PySide6 GUI smoke tests."""
+"""Offscreen PySide6 GUI smoke tests for Prompt Enhancer 3.0."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -8,11 +9,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
+from prompt_enhancer import credentials
 from prompt_enhancer.config import default_config
 from prompt_enhancer.icons import create_app_icon
 from prompt_enhancer.main_window import MainWindow
+from prompt_enhancer.profile_editor import ProfileEditorDialog
+from prompt_enhancer.profiles import ProfileStore
+from prompt_enhancer.secret_dialog import SecretWarningDialog
+from prompt_enhancer.security import scan_secrets
 from prompt_enhancer.settings_dialog import SettingsDialog
 from prompt_enhancer.styles import get_stylesheet
+from prompt_enhancer.usage_store import UsageStore
 from prompt_enhancer.win32_hotkey import GlobalHotkeyFilter
 
 
@@ -22,6 +29,21 @@ def qapp():
     if app is None:
         app = QApplication([])
     return app
+
+
+@pytest.fixture(autouse=True)
+def _memory_vault():
+    store: dict[str, str] = {}
+    credentials.set_backend_for_testing(
+        get_fn=lambda pid: store.get(pid, ""),
+        set_fn=lambda pid, val: store.__setitem__(pid, val),
+        delete_fn=lambda pid: store.pop(pid, None) is not None,
+        available=True,
+    )
+    try:
+        yield store
+    finally:
+        credentials.set_backend_for_testing()
 
 
 def test_icon_and_themes(qapp):
@@ -35,78 +57,56 @@ def test_hotkey_filter_ignores_unrelated_events(qapp):
     assert filt.nativeEventFilter(b"unrelated", 0) == (False, 0)
 
 
-def test_main_window_init_stats_and_copy(qapp):
+def test_main_window_profiles_pipeline_cancel_and_history(qapp, tmp_path: Path):
     cfg = default_config()
-    win = MainWindow(cfg)
+    pstore = ProfileStore(user_dir=tmp_path / "profiles")
+    ustore = UsageStore(path=tmp_path / "usage.json")
+    win = MainWindow(cfg, profile_store=pstore, usage_store=ustore)
+
     assert win.provider_pill.text().startswith("Gemini")
+    assert win.profile_combo.count() == 10
 
     win.out_edit.setPlainText("Hello world test")
     assert "3 words" in win.out_stats.text()
-
     win.copy_only()
     assert qapp.clipboard().text() == "Hello world test"
 
-
-def test_settings_dialog_switches_providers_without_losing_edits(qapp):
-    cfg = default_config()
-    win = MainWindow(cfg)
-    dlg = SettingsDialog(cfg, win)
-
-    dlg.provider_combo.setCurrentIndex(1)  # OpenAI
-    dlg.api_key_edit.setText("sk-example")
-    dlg.provider_combo.setCurrentIndex(3)  # OpenAI-compatible
-    assert not dlg.base_url_edit.isHidden()
-
-    dlg.provider_combo.setCurrentIndex(1)
-    assert dlg.api_key_edit.text() == "sk-example"
-
-    dlg._on_accept()
-    saved = dlg.result_config()
-    assert saved["active_provider"] == "openai"
-    assert saved["providers"]["openai"]["api_key"] == "sk-example"
-    assert saved["providers"]["gemini"]["model"] == "gemini-flash-lite-latest"
-    assert saved["preserve_clipboard"] is True
-    assert saved["secret_guard"] is True
-    assert saved["trust_localhost"] is True
-    assert saved["allow_insecure_http"] is False
-
-    dlg2 = SettingsDialog(saved, win)
-    dlg2.preserve_clipboard_check.setChecked(False)
-    dlg2.secret_guard_check.setChecked(False)
-    dlg2.trust_localhost_check.setChecked(False)
-    dlg2.allow_insecure_http_check.setChecked(True)
-    dlg2._on_accept()
-    saved2 = dlg2.result_config()
-    assert saved2["preserve_clipboard"] is False
-    assert saved2["secret_guard"] is False
-    assert saved2["trust_localhost"] is False
-    assert saved2["allow_insecure_http"] is True
-
-
-def test_main_window_mode_cancel_and_history(qapp):
-    cfg = default_config()
-    win = MainWindow(cfg)
-
-    idx = win.mode_combo.findData("coding")
-    assert idx >= 0
-    win.mode_combo.setCurrentIndex(idx)
-    assert win.cfg["prompt_mode"] == "coding"
-
-    # Simulate active request and cancel
     win._enhancing = True
-    win.enhance_btn.setText("Cancel")
     prev_id = win._request_id
     win.cancel_enhance()
     assert not win._enhancing
     assert win._request_id == prev_id + 1
-    assert win.enhance_btn.text().startswith("Enhance")
 
-    # History starts disabled and enables after recording
-    assert not win.history_btn.isEnabled()
-    win._record_history("coding", "gemini-flash-lite-latest", "Тестове джерело", "Test output")
+    # History sanitizes detected secrets
+    sample_google = "AIza" + "0123456789abcdefGHIJKLMNO"
+    win._record_history("coding_agent", "gemini-flash-lite-latest", f"Key {sample_google}", "Out")
+    assert sample_google not in win._history[0]["source"]
     assert win.history_btn.isEnabled()
-    win._restore_history_item(win._history[0])
-    assert win.src_edit.toPlainText() == "Тестове джерело"
-    assert win.out_edit.toPlainText() == "Test output"
-    win._clear_history()
-    assert not win.history_btn.isEnabled()
+
+
+def test_settings_dialog_and_auxiliary_dialogs(qapp, tmp_path: Path, _memory_vault):
+    cfg = default_config()
+    pstore = ProfileStore(user_dir=tmp_path / "profiles")
+    ustore = UsageStore(path=tmp_path / "usage.json")
+    win = MainWindow(cfg, profile_store=pstore, usage_store=ustore)
+
+    dlg = SettingsDialog(cfg, win, usage_store=ustore)
+    dlg.provider_combo.setCurrentIndex(1)  # OpenAI
+    dlg.api_key_edit.setText("sk-test-vault")
+    dlg._save_key_to_vault()
+    assert _memory_vault["openai"] == "sk-test-vault"
+
+    dlg.lang_combo.setCurrentIndex(dlg.lang_combo.findData("uk"))
+    dlg.secret_level_combo.setCurrentIndex(dlg.secret_level_combo.findData("strict"))
+    dlg._on_accept()
+    saved = dlg.result_config()
+    assert saved["language"] == "uk"
+    assert saved["secret_guard_level"] == "strict"  # noqa: S105
+
+    # SecretWarningDialog & ProfileEditorDialog instantiate cleanly
+    findings = scan_secrets("AIza" + "0123456789abcdefGHIJKLMNO")
+    sdlg = SecretWarningDialog(findings, "Gemini", win)
+    assert sdlg.findings_list.count() == 1
+
+    pdlg = ProfileEditorDialog(pstore, win)
+    assert pdlg.list_widget.count() == 10

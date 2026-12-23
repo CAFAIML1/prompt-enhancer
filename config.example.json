@@ -1,20 +1,31 @@
 {
-  "version": 2,
+  "version": 3,
   "active_provider": "gemini",
+  "language": "en",
   "hotkey": "ctrl+alt+e",
   "reply_language": "auto",
-  "prompt_mode": "auto",
+  "profile_id": "general",
+  "pipeline_mode": "fast",
   "preserve_clipboard": true,
   "secret_guard": true,
+  "secret_guard_level": "balanced",
+  "trust_localhost_for_secrets": false,
   "allow_insecure_http": false,
   "trust_localhost": true,
   "temperature": 0.3,
+  "max_output_tokens": 2048,
   "timeout_sec": 20,
   "retries_per_model": 2,
+  "enable_fallback": true,
+  "block_expensive_fallback": true,
+  "max_cost_per_request_usd": 0.05,
+  "daily_budget_usd": 0.0,
+  "monthly_budget_usd": 0.0,
+  "custom_pricing": {},
+  "window_geometry": {},
   "theme": "dark",
   "providers": {
     "gemini": {
-      "api_key": "",
       "model": "gemini-flash-lite-latest",
       "fallback_models": [
         "gemini-3.5-flash-lite",
@@ -23,18 +34,15 @@
       ]
     },
     "openai": {
-      "api_key": "",
       "model": "gpt-4o-mini",
       "fallback_models": []
     },
     "anthropic": {
-      "api_key": "",
       "model": "claude-haiku-4-5",
       "fallback_models": []
     },
     "openai_compatible": {
       "base_url": "http://localhost:11434/v1",
-      "api_key": "",
       "model": "qwen2.5:7b",
       "fallback_models": []
     }

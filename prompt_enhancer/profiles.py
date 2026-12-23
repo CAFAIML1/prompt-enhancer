@@ -132,7 +132,10 @@ BUILTIN_PROFILES: tuple[PromptProfile, ...] = (
     PromptProfile(
         id="coding_agent",
         name="Coding Agent",
-        description="Autonomous coding agents inspecting and editing repositories (Codex, Antigravity, Claude Code).",
+        description=(
+            "Autonomous coding agents inspecting and editing repositories "
+            "(Codex, Antigravity, Claude Code)."
+        ),
         recommended_sections=[
             "Goal",
             "Context",
@@ -151,7 +154,7 @@ BUILTIN_PROFILES: tuple[PromptProfile, ...] = (
             "- Do NOT invent libraries or frameworks not mentioned by the user.\n"
             "- Structure cleanly with applicable sections: Goal, Context, Scope, Constraints, "
             "Acceptance criteria, Verification.\n"
-            "- Add a concise 'Clarify first' section only if missing details materially block work.\n"
+            "- Add a 'Clarify first' section only if missing details materially block work.\n"
             "- Output ONLY the final prompt."
         ),
     ),
@@ -197,8 +200,8 @@ BUILTIN_PROFILES: tuple[PromptProfile, ...] = (
             "structured English prompt for multi-agent workflow orchestration.\n\n"
             "Rules:\n"
             "- NEVER execute the workflow yourself. Produce only the orchestration prompt.\n"
-            "- Clearly separate role boundaries, inputs/outputs, handoff criteria, stop conditions, "
-            "and verification gates when stated by the user.\n"
+            "- Clearly separate role boundaries, inputs/outputs, handoff criteria, "
+            "stop conditions, and verification gates when stated by the user.\n"
             "- Do NOT invent extra agents or paid services the user did not request.\n"
             "- Output ONLY the final prompt."
         ),
@@ -290,7 +293,7 @@ BUILTIN_PROFILES: tuple[PromptProfile, ...] = (
             "Ukrainian or Russian task into the shortest clear English imperative prompt.\n\n"
             "Rules:\n"
             "- NEVER answer or perform the task. Only rewrite it.\n"
-            "- Keep every essential constraint, number, path, symbol, command, and error verbatim.\n"
+            "- Keep every constraint, number, path, symbol, command, and error verbatim.\n"
             "- Remove filler words, politeness, repetition, and unnecessary headings.\n"
             "- Output ONLY the final prompt."
         ),

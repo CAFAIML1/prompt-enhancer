@@ -275,6 +275,48 @@ def test_all_four_providers_payloads_headers_and_usage():
     assert captured[4][0] == "https://openrouter.ai/api/v1/chat/completions"
 
 
+def test_enable_fallback_false_and_block_expensive_fallback():
+    calls: list[str] = []
+
+    def fake_caller(api_key, model, sys_p, src, temp, timeout, base_url, **kwargs):
+        calls.append(model)
+        raise providers.ProviderError("overloaded", 503)
+
+    with (
+        patch.dict(providers._CALLERS, {"openai": fake_caller}),
+        patch.object(providers, "_sleep_cancellable", lambda *_: None),
+    ):
+        # enable_fallback=False stops at primary
+        with pytest.raises(providers.ProviderError):
+            providers._enhance_with_provider(
+                "openai",
+                {"api_key": "k", "model": "gpt-4o-mini", "fallback_models": ["gpt-4.1-nano"]},
+                "src",
+                "auto",
+                0.3,
+                10,
+                1,
+                enable_fallback=False,
+            )
+        assert calls == ["gpt-4o-mini"]
+
+        # block_expensive_fallback skips gpt-4o (more expensive than gpt-4o-mini)
+        calls.clear()
+        with pytest.raises(providers.ProviderError):
+            providers._enhance_with_provider(
+                "openai",
+                {"api_key": "k", "model": "gpt-4o-mini", "fallback_models": ["gpt-4o"]},
+                "src",
+                "auto",
+                0.3,
+                10,
+                1,
+                enable_fallback=True,
+                block_expensive_fallback=True,
+            )
+        assert calls == ["gpt-4o-mini"]
+
+
 def test_http_error_does_not_leak_api_key():
     dummy_key = "test-placeholder-value-12345"
 

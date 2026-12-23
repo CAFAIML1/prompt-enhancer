@@ -163,9 +163,9 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(9)
 
-        # Header bar
+        # Header row 1: App identity, provider pill, and secondary window actions
         header = QHBoxLayout()
-        header.setSpacing(7)
+        header.setSpacing(8)
 
         self.title_label = QLabel(APP_NAME)
         self.title_label.setObjectName("appTitle")
@@ -174,46 +174,10 @@ class MainWindow(QMainWindow):
         self.provider_pill = QPushButton()
         self.provider_pill.setObjectName("pillButton")
         self.provider_pill.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.provider_pill.setMinimumWidth(210)
         self.provider_pill.clicked.connect(self.open_settings)
         header.addWidget(self.provider_pill)
 
         header.addStretch(1)
-
-        self.profile_label = QLabel()
-        self.profile_label.setObjectName("mutedLabel")
-        header.addWidget(self.profile_label)
-
-        self.profile_combo = QComboBox()
-        self.profile_combo.setMinimumWidth(145)
-        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
-        header.addWidget(self.profile_combo)
-
-        self.pipeline_label = QLabel()
-        self.pipeline_label.setObjectName("mutedLabel")
-        header.addWidget(self.pipeline_label)
-
-        self.pipeline_combo = QComboBox()
-        self.pipeline_combo.addItem("", "fast")
-        self.pipeline_combo.addItem("", "deep")
-        pidx = self.pipeline_combo.findData(self.cfg.get("pipeline_mode", "fast"))
-        if pidx >= 0:
-            self.pipeline_combo.setCurrentIndex(pidx)
-        self.pipeline_combo.currentIndexChanged.connect(self._on_pipeline_changed)
-        header.addWidget(self.pipeline_combo)
-
-        self.reply_label = QLabel()
-        self.reply_label.setObjectName("mutedLabel")
-        header.addWidget(self.reply_label)
-
-        self.reply_combo = QComboBox()
-        self.reply_combo.addItems(REPLY_LANGUAGES)
-        cur_reply = self.cfg.get("reply_language", "auto") or "none"
-        ridx = self.reply_combo.findText(cur_reply)
-        if ridx >= 0:
-            self.reply_combo.setCurrentIndex(ridx)
-        self.reply_combo.currentTextChanged.connect(self._on_reply_changed)
-        header.addWidget(self.reply_combo)
 
         self.history_btn = QPushButton()
         self.history_btn.setEnabled(False)
@@ -229,6 +193,48 @@ class MainWindow(QMainWindow):
         header.addWidget(self.settings_btn)
 
         root.addLayout(header)
+
+        # Header row 2: Prompt profile, pipeline mode, and reply language controls
+        controls_row = QHBoxLayout()
+        controls_row.setSpacing(8)
+
+        self.profile_label = QLabel()
+        self.profile_label.setObjectName("mutedLabel")
+        controls_row.addWidget(self.profile_label)
+
+        self.profile_combo = QComboBox()
+        self.profile_combo.setMinimumWidth(185)
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
+        controls_row.addWidget(self.profile_combo)
+
+        self.pipeline_label = QLabel()
+        self.pipeline_label.setObjectName("mutedLabel")
+        controls_row.addWidget(self.pipeline_label)
+
+        self.pipeline_combo = QComboBox()
+        self.pipeline_combo.addItem("", "fast")
+        self.pipeline_combo.addItem("", "deep")
+        pidx = self.pipeline_combo.findData(self.cfg.get("pipeline_mode", "fast"))
+        if pidx >= 0:
+            self.pipeline_combo.setCurrentIndex(pidx)
+        self.pipeline_combo.currentIndexChanged.connect(self._on_pipeline_changed)
+        controls_row.addWidget(self.pipeline_combo)
+
+        self.reply_label = QLabel()
+        self.reply_label.setObjectName("mutedLabel")
+        controls_row.addWidget(self.reply_label)
+
+        self.reply_combo = QComboBox()
+        self.reply_combo.addItems(REPLY_LANGUAGES)
+        cur_reply = self.cfg.get("reply_language", "auto") or "none"
+        ridx = self.reply_combo.findText(cur_reply)
+        if ridx >= 0:
+            self.reply_combo.setCurrentIndex(ridx)
+        self.reply_combo.currentTextChanged.connect(self._on_reply_changed)
+        controls_row.addWidget(self.reply_combo)
+
+        controls_row.addStretch(1)
+        root.addLayout(controls_row)
 
         # Warning banner
         self.warning_banner = QFrame()

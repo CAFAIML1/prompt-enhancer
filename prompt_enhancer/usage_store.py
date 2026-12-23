@@ -89,7 +89,9 @@ class UsageStore:
         """Return ``(daily_estimated_usd, monthly_estimated_usd)``."""
         ts = now or datetime.now()
         data = self._load()
-        day_cost = float(data["daily"].get(ts.strftime("%Y-%m-%d"), {}).get("estimated_cost_usd", 0.0))
+        day_cost = float(
+            data["daily"].get(ts.strftime("%Y-%m-%d"), {}).get("estimated_cost_usd", 0.0)
+        )
         month_cost = float(
             data["monthly"].get(ts.strftime("%Y-%m"), {}).get("estimated_cost_usd", 0.0)
         )
@@ -130,8 +132,8 @@ class UsageStore:
         if monthly_limit > 0 and (month_used + projected_cost_usd) > monthly_limit:
             return (
                 False,
-                f"Monthly budget exceeded: used ~${month_used:.4f} + est. ${projected_cost_usd:.4f} "
-                f"> ${monthly_limit:.4f}.",
+                f"Monthly budget exceeded: used ~${month_used:.4f} "
+                f"+ est. ${projected_cost_usd:.4f} > ${monthly_limit:.4f}.",
             )
 
         return True, ""

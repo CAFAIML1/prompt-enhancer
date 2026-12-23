@@ -10,9 +10,13 @@ _TRACEBACK_RE = re.compile(
     r"Traceback \(most recent call last\):[\s\S]*?"
     r"(?:\n[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Interrupt|Exit):[^\n]*)"
 )
-_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
-_WIN_PATH_RE = re.compile(r"[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n]+\\)*[^\\/:*?\"<>|\r\n]*")
-_UNIX_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])/(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_.\-]+")
+_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+?(?=[.,:;!?]*(?:\s|$))")
+_WIN_PATH_RE = re.compile(
+    r"[A-Za-z]:\\(?:[^\s\\/:*?\"<>|\r\n]+\\)*[^\s\\/:*?\"<>|\r\n]+?(?=[.,:;!?]*(?:\s|$))"
+)
+_UNIX_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])/(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*"
+)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]{2,80})`")
 _QUOTED_RE = re.compile(r'["“]([^"”\n]{3,80})["”]')
 
@@ -34,7 +38,7 @@ _NEGATIVE_MARKERS = (
     "must not ",
 )
 
-_TOKEN_FMT = "[[PE_KEEP_{index}]]"
+_PLACEHOLDER_FMT = "[[PE_KEEP_{index}]]"
 
 
 @dataclass(frozen=True)
@@ -66,7 +70,7 @@ def _mask_pattern(
         raw = match.group(0)
         if len(raw) < min_len or "[[PE_KEEP_" in raw:
             return raw
-        token = _TOKEN_FMT.format(index=len(items))
+        token = _PLACEHOLDER_FMT.format(index=len(items))
         items.append(PreservedItem(token=token, kind=kind, original=raw))
         return token
 
@@ -158,7 +162,12 @@ def verify_fidelity(
     missing_quotes: list[str] = []
     for match in _QUOTED_RE.finditer(original):
         literal = match.group(1).strip()
-        if literal and literal.isascii() and literal not in generated and literal not in missing_quotes:
+        if (
+            literal
+            and literal.isascii()
+            and literal not in generated
+            and literal not in missing_quotes
+        ):
             missing_quotes.append(literal)
     if missing_quotes:
         sample = ", ".join(f'"{q}"' for q in missing_quotes[:3])
@@ -166,7 +175,10 @@ def verify_fidelity(
 
     # Negative constraints check
     has_orig_negative = any(marker in orig_lower for marker in _NEGATIVE_MARKERS)
-    has_gen_negative = any(marker in gen_lower for marker in ("do not", "don't", "never", "without", "must not", "avoid", "no "))
+    has_gen_negative = any(
+        marker in gen_lower
+        for marker in ("do not", "don't", "never", "without", "must not", "avoid", "no ")
+    )
     if has_orig_negative and not has_gen_negative:
         warnings.append("Source contains negative restriction(s) that may have been weakened.")
 

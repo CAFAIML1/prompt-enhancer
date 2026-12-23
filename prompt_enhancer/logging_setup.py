@@ -21,7 +21,7 @@ class RedactingFilter(logging.Filter):
             if scrubbed != rendered:
                 record.msg = scrubbed
                 record.args = ()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110
             pass
         return True
 
@@ -53,9 +53,7 @@ def setup_logging(level: int = logging.INFO) -> logging.Logger:
             backupCount=3,
             encoding="utf-8",
         )
-        handler.setFormatter(
-            logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-        )
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
         logger.addHandler(handler)
     except OSError:
         logger.addHandler(logging.NullHandler())

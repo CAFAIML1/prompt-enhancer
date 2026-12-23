@@ -93,7 +93,9 @@ _TOOLS: list[dict[str, Any]] = [
                 "text": {"type": "string", "description": "Raw task in Ukrainian or Russian."},
                 "mode": {
                     "type": "string",
-                    "description": "Profile ID (or legacy alias: auto, coding, translate, concise).",
+                    "description": (
+                        "Profile ID (or legacy alias: auto, coding, translate, concise)."
+                    ),
                     "default": "general",
                 },
                 "pipeline_mode": {
@@ -207,7 +209,9 @@ class McpServer:
         if method == "initialize":
             client_ver = str(params.get("protocolVersion", DEFAULT_PROTOCOL_VERSION))
             negotiated = (
-                client_ver if client_ver in SUPPORTED_PROTOCOL_VERSIONS else DEFAULT_PROTOCOL_VERSION
+                client_ver
+                if client_ver in SUPPORTED_PROTOCOL_VERSIONS
+                else DEFAULT_PROTOCOL_VERSION
             )
             return _jsonrpc_result(
                 req_id,

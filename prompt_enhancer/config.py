@@ -250,7 +250,7 @@ def _merge_v2_or_v3(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str], boo
     if cfg.get("pipeline_mode") not in ("fast", "deep"):
         cfg["pipeline_mode"] = "fast"
     if cfg.get("secret_guard_level") not in ("off", "balanced", "strict"):
-        cfg["secret_guard_level"] = "balanced"
+        cfg["secret_guard_level"] = "balanced"  # noqa: S105
     if not isinstance(cfg.get("custom_pricing"), dict):
         cfg["custom_pricing"] = {}
     if not isinstance(cfg.get("window_geometry"), dict):
@@ -264,6 +264,7 @@ def _merge_v2_or_v3(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str], boo
     cfg["trust_localhost"] = bool(cfg.get("trust_localhost", True))
     cfg["enable_fallback"] = bool(cfg.get("enable_fallback", True))
     cfg["block_expensive_fallback"] = bool(cfg.get("block_expensive_fallback", True))
+    cfg["version"] = 3
 
     return _clamp_settings(cfg), warnings, had_plaintext, migrated_all
 
@@ -308,9 +309,8 @@ def load_config(path: Path | str | None = None) -> dict[str, Any]:
     cfg, warnings, had_plaintext, migrated_all = _merge_v2_or_v3(raw)
     if warnings:
         cfg["_migration_warnings"] = warnings
-    if (had_plaintext and migrated_all) or raw.get("version", 0) < 3:
-        if migrated_all:
-            save_config(cfg, target)
+    if ((had_plaintext and migrated_all) or raw.get("version", 0) < 3) and migrated_all:
+        save_config(cfg, target)
     return cfg
 
 

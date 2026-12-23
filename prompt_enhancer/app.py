@@ -58,7 +58,12 @@ def main() -> int:
         return 1
 
     cfg = load_config()
-    logger.info("Starting %s (provider=%s, profile=%s)", APP_NAME, cfg.get("active_provider"), cfg.get("profile_id"))
+    logger.info(
+        "Starting %s (provider=%s, profile=%s)",
+        APP_NAME,
+        cfg.get("active_provider"),
+        cfg.get("profile_id"),
+    )
     app.setStyleSheet(get_stylesheet(cfg.get("theme", "dark")))
     app_icon = create_app_icon()
     app.setWindowIcon(app_icon)
