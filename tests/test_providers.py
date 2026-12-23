@@ -151,7 +151,7 @@ def test_all_four_providers_payloads_and_headers():
 
 
 def test_http_error_does_not_leak_api_key():
-    secret = "super-secret-api-key-value"
+    dummy_key = "test-placeholder-token-12345"
     err = urllib.error.HTTPError(
         url="https://api.openai.com/v1/chat/completions",
         code=401,
@@ -163,6 +163,6 @@ def test_http_error_does_not_leak_api_key():
         patch.object(providers.urllib.request, "urlopen", side_effect=err),
         pytest.raises(providers.ProviderError) as exc_info,
     ):
-        providers._call_openai(secret, "gpt-4o-mini", "sys", "src", 0.3, 5)
+        providers._call_openai(dummy_key, "gpt-4o-mini", "sys", "src", 0.3, 5)
     assert exc_info.value.code == 401
-    assert secret not in str(exc_info.value)
+    assert dummy_key not in str(exc_info.value)
