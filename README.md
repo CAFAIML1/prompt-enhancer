@@ -6,6 +6,8 @@
 
 **Turn rough Ukrainian or Russian task descriptions into crisp, structured English prompts — in one hotkey.**
 
+[![CI](https://github.com/CAFAIML1/prompt-enhancer/actions/workflows/ci.yml/badge.svg)](https://github.com/CAFAIML1/prompt-enhancer/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/CAFAIML1/prompt-enhancer)](https://github.com/CAFAIML1/prompt-enhancer/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
 [![GUI](https://img.shields.io/badge/GUI-PySide6%20(Qt%206)-41CD52?logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
@@ -68,7 +70,7 @@ flowchart LR
 ### Option 2: Run from Source
 
 ```powershell
-git clone https://github.com/CAFAIML/prompt-enhancer.git
+git clone https://github.com/CAFAIML1/prompt-enhancer.git
 cd prompt-enhancer
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```

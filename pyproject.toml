@@ -25,6 +25,12 @@ classifiers = [
 ]
 dependencies = ["PySide6>=6.7"]
 
+[project.urls]
+Homepage = "https://github.com/CAFAIML1/prompt-enhancer"
+Repository = "https://github.com/CAFAIML1/prompt-enhancer"
+Issues = "https://github.com/CAFAIML1/prompt-enhancer/issues"
+Changelog = "https://github.com/CAFAIML1/prompt-enhancer/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
