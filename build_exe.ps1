@@ -16,7 +16,7 @@ if ($hasPyInstaller.Trim() -ne "1") {
 }
 
 $env:QT_QPA_PLATFORM = "offscreen"
-& $python (Join-Path $dir "build_icon.py")
+& $python (Join-Path $dir "scripts\build_icon.py")
 if ($LASTEXITCODE -ne 0) { throw "Failed to generate icon.ico." }
 Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
 

@@ -117,7 +117,6 @@ Everything can be edited directly in **Settings** (`Ctrl+,`). The template is av
 prompt-enhancer/
 ├── app.pyw                     # Windowed entry point with Win32 crash dialog
 ├── prompt_enhancer.pyw         # Backwards-compatible v1 launch shim
-├── build_icon.py               # Multi-resolution .ico generator (16–256 px)
 ├── build_exe.ps1               # PyInstaller .exe builder + shortcut installer
 ├── install.ps1                 # Source installer (PySide6 + shortcuts)
 ├── uninstall.ps1               # Clean shutdown + shortcut remover
@@ -126,6 +125,7 @@ prompt-enhancer/
 ├── requirements.txt            # Runtime dependency (PySide6)
 ├── requirements-dev.txt        # Dev dependencies (pytest, ruff, pre-commit, pyinstaller)
 ├── prompt_enhancer/
+│   ├── __main__.py             # Allows `python -m prompt_enhancer`
 │   ├── app.py                  # Bootstrap, single-instance IPC, system tray
 │   ├── config.py               # v2 schema, migration, atomic I/O, autostart
 │   ├── icons.py                # Programmatic vector app icon
@@ -136,6 +136,7 @@ prompt-enhancer/
 │   ├── styles.py               # Dark & Light QSS stylesheets
 │   └── win32_hotkey.py         # Win32 hotkey, selection grabber & focus helpers
 ├── scripts/
+│   ├── build_icon.py           # Multi-resolution .ico generator (16–256 px)
 │   └── generate_assets.py      # Generates assets/icon.png & screenshot-dark.png
 ├── tests/                      # Offline unit & offscreen Qt GUI tests
 └── .github/                    # CI/Release workflows & issue/PR templates

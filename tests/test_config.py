@@ -107,3 +107,15 @@ def test_effective_api_key_prefers_config_then_env(monkeypatch):
 
     cfg["providers"]["openai"]["api_key"] = "cfg-key"
     assert config.effective_api_key(cfg, "openai") == "cfg-key"
+
+
+def test_config_example_matches_schema_and_has_no_secrets():
+    example_path = Path(__file__).resolve().parent.parent / "config.example.json"
+    example = json.loads(example_path.read_text(encoding="utf-8"))
+    defaults = config.default_config()
+
+    assert set(example.keys()) == set(defaults.keys())
+    assert set(example["providers"].keys()) == set(defaults["providers"].keys())
+    for provider_id, provider_cfg in example["providers"].items():
+        assert set(provider_cfg.keys()) == set(defaults["providers"][provider_id].keys())
+        assert provider_cfg["api_key"] == ""

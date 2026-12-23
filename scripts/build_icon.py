@@ -1,5 +1,7 @@
 """Generates a multi-resolution Windows .ico file at assets/icon.ico."""
 
+from __future__ import annotations
+
 import os
 import struct
 import sys
@@ -7,15 +9,20 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QBuffer, QIODevice
-from PySide6.QtGui import QGuiApplication
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-from prompt_enhancer.icons import create_app_icon
+from PySide6.QtCore import QBuffer, QIODevice  # noqa: E402
+from PySide6.QtGui import QGuiApplication  # noqa: E402
+
+from prompt_enhancer.icons import create_app_icon  # noqa: E402
 
 SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 
 def render_png_bytes(size: int) -> bytes:
+    """Render the app icon at ``size`` pixels and return PNG-encoded bytes."""
     icon = create_app_icon(size)
     pixmap = icon.pixmap(size, size)
     image = pixmap.toImage()
@@ -28,6 +35,7 @@ def render_png_bytes(size: int) -> bytes:
 
 
 def build_ico(out_path: Path) -> None:
+    """Write a PNG-in-ICO file containing all sizes in ``SIZES``."""
     frames = [(s, render_png_bytes(s)) for s in SIZES]
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -49,7 +57,7 @@ def build_ico(out_path: Path) -> None:
 
 def main() -> int:
     _app = QGuiApplication(sys.argv)
-    out = Path(__file__).resolve().parent / "assets" / "icon.ico"
+    out = ROOT / "assets" / "icon.ico"
     build_ico(out)
     print(f"Generated {out} ({out.stat().st_size} bytes)")
     return 0
