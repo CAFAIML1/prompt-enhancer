@@ -557,7 +557,9 @@ class MainWindow(QMainWindow):
         self.out_edit.setPlainText(text)
         self.out_edit.setFocus()
         self._record_history(mode, model_used, source, text)
-        tok_suffix = f" · {in_tok}→{out_tok} tok" if in_tok is not None and out_tok is not None else ""
+        tok_suffix = (
+            f" · {in_tok}→{out_tok} tok" if in_tok is not None and out_tok is not None else ""
+        )
         self.set_status(
             f"Done in {elapsed:.1f}s ({model_used}{tok_suffix}). Edit, then Ctrl+Shift+Enter.",
             "success",
