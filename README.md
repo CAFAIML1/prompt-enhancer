@@ -80,7 +80,7 @@ cd prompt-enhancer
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-`install.ps1` installs `PySide6`, creates **Startup** (`--minimized`) and **Start Menu** shortcuts, and launches the app.
+`install.ps1` installs runtime dependencies (`PySide6`, `httpx`), creates **Startup** (`--minimized`) and **Start Menu** shortcuts, and launches the app.
 
 ### Uninstall
 
@@ -110,8 +110,8 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 ## MCP Integration (Automation)
 
 Prompt Enhancer ships a built-in stdio **Model Context Protocol (MCP)** server exposing:
-- **Tools:** `enhance_prompt`, `scan_secrets`, `list_modes`, `get_provider_status` (never exposes API keys)
-- **Prompts:** `enhance-auto`, `enhance-coding`, `enhance-translate`, `enhance-concise`
+- **Tools:** `enhance_prompt` (supports `mode`/profile ID, `pipeline_mode`: `fast`/`deep`, `reply_language`, `redact_secrets`), `scan_secrets` (`balanced`/`strict`), `list_modes`, `list_profiles`, `get_provider_status` (never exposes API keys)
+- **Prompts:** `enhance-<profile_id>` for every built-in and custom profile (e.g., `enhance-general`, `enhance-coding_agent`, `enhance-unity_gamedev`, `enhance-translate`, `enhance-concise`)
 - **Resources:** `prompt-enhancer://config/summary`, `prompt-enhancer://modes`
 
 Run directly:
@@ -147,7 +147,7 @@ Everything can be edited directly in **Settings** (`Ctrl+,`). The template is av
 - **Running from source:** uses `./config.json` (git-ignored).
 - **Running `.exe`:** uses `%APPDATA%\Prompt Enhancer\config.json`.
 - **Portable `.exe` mode:** place a `config.json` next to `Prompt Enhancer.exe` and it takes priority automatically.
-- **Automatic recovery:** v1 configs are migrated cleanly to v2; corrupt JSON files are backed up to `config.json.bak` and reset safely; writes are atomic (temp file + `os.replace`).
+- **Automatic recovery:** v1/v2 configs are migrated cleanly to v3 (plaintext API keys are moved to Windows Credential Manager and removed from `config.json` after read-back verification); corrupt JSON files are backed up to `config.json.bak` and reset safely; writes are atomic (temp file + `os.replace`).
 
 ## Project Structure
 
@@ -156,11 +156,11 @@ prompt-enhancer/
 ├── app.pyw                     # Windowed entry point with Win32 crash dialog
 ├── prompt_enhancer.pyw         # Backwards-compatible v1 launch shim
 ├── build_exe.ps1               # PyInstaller .exe builder + shortcut installer
-├── install.ps1                 # Source installer (PySide6 + shortcuts)
+├── install.ps1                 # Source installer (PySide6, httpx + shortcuts)
 ├── uninstall.ps1               # Clean shutdown + shortcut remover
-├── config.example.json         # Clean v2 config template (no secrets)
+├── config.example.json         # Clean v3 config template (no secrets)
 ├── pyproject.toml              # Package metadata, Ruff & pytest config
-├── requirements.txt            # Runtime dependency (PySide6)
+├── requirements.txt            # Runtime dependencies (PySide6, httpx)
 ├── requirements-dev.txt        # Dev dependencies (pytest, ruff, pre-commit, pyinstaller)
 ├── prompt_enhancer/
 │   ├── __main__.py             # Allows `python -m prompt_enhancer`
@@ -213,8 +213,11 @@ pytest -v
 
 ## Security & Privacy
 
-- Requests go directly from your machine to your configured LLM endpoint — no proxy servers, analytics, or telemetry.
-- Only `http://` and `https://` URLs are accepted for custom OpenAI-compatible endpoints, and Gemini model names are validated before URL construction.
+- **OS credential storage:** API keys are stored in **Windows Credential Manager** via `advapi32.dll` (never in plaintext `config.json`), failing closed to environment variables on non-Windows platforms.
+- **Secret Guard v3:** warns with **masked previews** before sending detected secrets to cloud providers (`off` / `balanced` / `strict`), with explicit `trust_localhost_for_secrets` opt-in.
+- **Endpoint hardening:** `httpx` runs with `follow_redirects=False` and HTTPS-by-default enforcement for remote hosts; Gemini model names are validated and URL-encoded before requests.
+- **Redacted logs & history:** rotating logs and in-memory session history scrub detected secrets; `usage.json` stores numeric counters only.
+- **Direct API calls only:** zero telemetry, analytics, proxy servers, or mandatory local AI downloads.
 - See [SECURITY.md](SECURITY.md) for details and vulnerability reporting.
 
 ## Contributing
