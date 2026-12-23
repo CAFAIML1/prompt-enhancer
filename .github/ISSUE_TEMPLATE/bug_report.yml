@@ -1,0 +1,57 @@
+name: Bug report
+description: Report a bug or unexpected behavior in Prompt Enhancer
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report a bug! Please **never paste your API key**.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened and what did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Select text in ...
+        2. Press Ctrl+Alt+E
+        3. See error ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation method
+      options:
+        - Standalone .exe
+        - Running from source (pythonw / app.pyw)
+    validations:
+      required: true
+
+  - type: input
+    id: provider
+    attributes:
+      label: Provider & model
+      placeholder: e.g. Gemini / gemini-flash-lite-latest
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: e.g. Windows 11 24H2, Python 3.12, Prompt Enhancer v2.0.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output / screenshot
+      description: Redact any secrets or API keys before submitting.

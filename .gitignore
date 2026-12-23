@@ -1,0 +1,31 @@
+# Secrets and local user configuration (NEVER commit!)
+config.json
+*.bak
+.env
+.env.*
+
+# Build and packaging artifacts
+dist/
+build/
+*.spec
+*.egg-info/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Testing, linting, and coverage caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Editors and OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

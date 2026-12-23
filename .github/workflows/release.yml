@@ -1,0 +1,52 @@
+name: Release Windows EXE
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build dependencies
+        run: pip install -r requirements.txt "pyinstaller>=6.0"
+      - name: Generate icon
+        run: python build_icon.py
+      - name: Build executable with PyInstaller
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed `
+            --name "Prompt Enhancer" `
+            --icon "assets\icon.ico" `
+            --exclude-module PySide6.QtWebEngineCore `
+            --exclude-module PySide6.QtWebEngineWidgets `
+            --exclude-module PySide6.QtWebEngineQuick `
+            --exclude-module PySide6.QtQml `
+            --exclude-module PySide6.QtQuick `
+            --exclude-module PySide6.Qt3DCore `
+            --exclude-module PySide6.QtMultimedia `
+            --exclude-module PySide6.QtSql `
+            --exclude-module PySide6.QtPdf `
+            --exclude-module tkinter `
+            app.pyw
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prompt-Enhancer-Windows
+          path: dist/Prompt Enhancer.exe
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Prompt Enhancer.exe
+          generate_release_notes: true

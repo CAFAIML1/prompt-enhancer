@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "active_provider": "gemini",
+  "hotkey": "ctrl+alt+e",
+  "reply_language": "auto",
+  "temperature": 0.3,
+  "timeout_sec": 20,
+  "retries_per_model": 2,
+  "theme": "dark",
+  "providers": {
+    "gemini": {
+      "api_key": "",
+      "model": "gemini-flash-lite-latest",
+      "fallback_models": [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-flash-latest"
+      ]
+    },
+    "openai": {
+      "api_key": "",
+      "model": "gpt-4o-mini",
+      "fallback_models": []
+    },
+    "anthropic": {
+      "api_key": "",
+      "model": "claude-haiku-4-5",
+      "fallback_models": []
+    },
+    "openai_compatible": {
+      "base_url": "http://localhost:11434/v1",
+      "api_key": "",
+      "model": "qwen2.5:7b",
+      "fallback_models": []
+    }
+  }
+}

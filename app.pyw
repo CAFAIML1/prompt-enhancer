@@ -1,0 +1,25 @@
+"""Primary GUI entry point for Prompt Enhancer (runs windowed / PyInstaller .exe)."""
+
+import ctypes
+import sys
+import traceback
+
+
+def _show_fatal_error(exc: BaseException) -> None:
+    msg = f"{exc}\n\n{traceback.format_exc()}"[:1800]
+    try:
+        ctypes.windll.user32.MessageBoxW(None, msg, "Prompt Enhancer — Fatal Error", 0x10)
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        from prompt_enhancer.app import main
+
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as exc:
+        _show_fatal_error(exc)
+        sys.exit(1)
