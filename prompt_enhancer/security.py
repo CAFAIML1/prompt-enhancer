@@ -29,7 +29,9 @@ _SECRET_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
     (
         "GitHub token",
-        re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z]{20,}\b|\bgithub_pat_[0-9A-Za-z_]{20,}\b"),
+        re.compile(
+            r"\b(?:ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z]{20,}\b|\bgithub_pat_[0-9A-Za-z_]{20,}\b"
+        ),
         "<REDACTED_TOKEN>",
     ),
     (
