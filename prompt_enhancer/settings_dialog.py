@@ -1,4 +1,6 @@
-"""Two-tab Settings dialog (Provider & API, General)."""
+"""Four-tab Settings dialog (Provider & Keys, Security, Cost & Budgets, General)."""
+
+from __future__ import annotations
 
 import copy
 from typing import Any
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -24,13 +27,32 @@ from PySide6.QtWidgets import (
 
 from .cancellation import CancellationToken, RequestCancelledError
 from .config import is_autostart_enabled
+from .credentials import (
+    CredentialStoreError,
+    delete_credential,
+    get_credential,
+    is_credential_store_available,
+    set_credential,
+)
 from .providers import PROVIDER_META, test_connection
+from .security import SECRET_GUARD_LEVELS
+from .usage_store import UsageStore
 from .win32_hotkey import parse_hotkey
 
 REPLY_LANGUAGES = ["auto", "Ukrainian", "Russian", "English", "none"]
 
 
+def _wrap_scroll(widget: QWidget) -> QScrollArea:
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    scroll.setWidget(widget)
+    return scroll
+
+
 class ConnectionTestWorker(QThread):
+    """Background worker testing provider connectivity."""
+
     completed = Signal(bool, str)
 
     def __init__(
@@ -68,23 +90,33 @@ class ConnectionTestWorker(QThread):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: dict[str, Any], parent: QWidget | None = None):
+    """Modal dialog editing non-sensitive config and OS Credential Manager keys."""
+
+    def __init__(
+        self,
+        cfg: dict[str, Any],
+        parent: QWidget | None = None,
+        usage_store: UsageStore | None = None,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Settings — Prompt Enhancer")
-        self.resize(540, 440)
-        self.setMinimumWidth(480)
+        self.resize(600, 500)
+        self.setMinimumSize(520, 420)
 
         self._cfg = copy.deepcopy(cfg)
         self._current_provider = self._cfg.get("active_provider", "gemini")
         self._test_thread: ConnectionTestWorker | None = None
+        self._usage_store = usage_store or UsageStore()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 14)
         root.setSpacing(12)
 
         tabs = QTabWidget()
-        tabs.addTab(self._build_provider_tab(), "Provider & API")
-        tabs.addTab(self._build_general_tab(), "General")
+        tabs.addTab(_wrap_scroll(self._build_provider_tab()), "Provider & Keys")
+        tabs.addTab(_wrap_scroll(self._build_security_tab()), "Security")
+        tabs.addTab(_wrap_scroll(self._build_cost_tab()), "Cost & Budgets")
+        tabs.addTab(_wrap_scroll(self._build_general_tab()), "General")
         root.addWidget(tabs)
 
         buttons = QDialogButtonBox(
@@ -103,7 +135,7 @@ class SettingsDialog(QDialog):
     def _build_provider_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setSpacing(12)
+        layout.setSpacing(10)
 
         form = QFormLayout()
         form.setSpacing(10)
@@ -126,14 +158,24 @@ class SettingsDialog(QDialog):
         key_row.setSpacing(6)
         self.api_key_edit = QLineEdit()
         self.api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.api_key_edit.setPlaceholderText("Enter API key (or use env var)")
+        self.api_key_edit.setPlaceholderText("Leave empty to keep stored key / env var")
         self.toggle_key_btn = QPushButton("Show")
         self.toggle_key_btn.setCheckable(True)
-        self.toggle_key_btn.setFixedWidth(68)
+        self.toggle_key_btn.setFixedWidth(64)
         self.toggle_key_btn.toggled.connect(self._toggle_api_key_visibility)
+        self.save_key_btn = QPushButton("Save key")
+        self.save_key_btn.clicked.connect(self._save_key_to_vault)
+        self.delete_key_btn = QPushButton("Delete")
+        self.delete_key_btn.clicked.connect(self._delete_key_from_vault)
         key_row.addWidget(self.api_key_edit, 1)
         key_row.addWidget(self.toggle_key_btn)
+        key_row.addWidget(self.save_key_btn)
+        key_row.addWidget(self.delete_key_btn)
         form.addRow("API key:", key_row)
+
+        self.vault_status_label = QLabel("")
+        self.vault_status_label.setObjectName("mutedLabel")
+        form.addRow("", self.vault_status_label)
 
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
@@ -166,13 +208,137 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
         return tab
 
-    def _build_general_tab(self) -> QWidget:
+    def _build_security_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setSpacing(12)
+        layout.setSpacing(10)
 
         form = QFormLayout()
         form.setSpacing(10)
+
+        self.secret_level_combo = QComboBox()
+        for level in SECRET_GUARD_LEVELS:
+            self.secret_level_combo.addItem(level.capitalize(), level)
+        cur_level = str(self._cfg.get("secret_guard_level", "balanced") or "balanced")
+        lidx = self.secret_level_combo.findData(cur_level)
+        if lidx >= 0:
+            self.secret_level_combo.setCurrentIndex(lidx)
+        form.addRow("Secret Guard level:", self.secret_level_combo)
+        layout.addLayout(form)
+
+        self.secret_guard_check = QCheckBox(
+            "Warn before sending detected secrets to cloud providers"
+        )
+        self.secret_guard_check.setChecked(bool(self._cfg.get("secret_guard", True)))
+        layout.addWidget(self.secret_guard_check)
+
+        self.trust_localhost_secrets_check = QCheckBox(
+            "Bypass Secret Guard for localhost / 127.0.0.1 endpoints (explicit opt-in)"
+        )
+        self.trust_localhost_secrets_check.setChecked(
+            bool(self._cfg.get("trust_localhost_for_secrets", False))
+        )
+        layout.addWidget(self.trust_localhost_secrets_check)
+
+        self.trust_localhost_check = QCheckBox(
+            "Allow plain HTTP for localhost / 127.0.0.1 endpoints (e.g. Ollama)"
+        )
+        self.trust_localhost_check.setChecked(bool(self._cfg.get("trust_localhost", True)))
+        layout.addWidget(self.trust_localhost_check)
+
+        self.allow_insecure_http_check = QCheckBox(
+            "Allow plain HTTP for remote OpenAI-compatible endpoints (NOT recommended)"
+        )
+        self.allow_insecure_http_check.setChecked(bool(self._cfg.get("allow_insecure_http", False)))
+        layout.addWidget(self.allow_insecure_http_check)
+
+        note = QLabel(
+            "API keys are stored in Windows Credential Manager (never plaintext config.json). "
+            "Secret Guard reduces accidental leaks but cannot detect every secret format."
+        )
+        note.setObjectName("mutedLabel")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        layout.addStretch(1)
+        return tab
+
+    def _build_cost_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(10)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.max_tokens_spin = QSpinBox()
+        self.max_tokens_spin.setRange(128, 16384)
+        self.max_tokens_spin.setSingleStep(128)
+        self.max_tokens_spin.setValue(int(self._cfg.get("max_output_tokens", 2048)))
+        form.addRow("Max output tokens:", self.max_tokens_spin)
+
+        self.per_req_spin = QDoubleSpinBox()
+        self.per_req_spin.setRange(0.0, 100.0)
+        self.per_req_spin.setDecimals(3)
+        self.per_req_spin.setSingleStep(0.01)
+        self.per_req_spin.setPrefix("$ ")
+        self.per_req_spin.setValue(float(self._cfg.get("max_cost_per_request_usd", 0.05)))
+        form.addRow("Max cost / request (0 = off):", self.per_req_spin)
+
+        self.daily_budget_spin = QDoubleSpinBox()
+        self.daily_budget_spin.setRange(0.0, 10000.0)
+        self.daily_budget_spin.setDecimals(2)
+        self.daily_budget_spin.setPrefix("$ ")
+        self.daily_budget_spin.setValue(float(self._cfg.get("daily_budget_usd", 0.0)))
+        form.addRow("Daily budget (0 = unlimited):", self.daily_budget_spin)
+
+        self.monthly_budget_spin = QDoubleSpinBox()
+        self.monthly_budget_spin.setRange(0.0, 100000.0)
+        self.monthly_budget_spin.setDecimals(2)
+        self.monthly_budget_spin.setPrefix("$ ")
+        self.monthly_budget_spin.setValue(float(self._cfg.get("monthly_budget_usd", 0.0)))
+        form.addRow("Monthly budget (0 = unlimited):", self.monthly_budget_spin)
+
+        layout.addLayout(form)
+
+        self.enable_fallback_check = QCheckBox("Enable automatic model fallback on errors")
+        self.enable_fallback_check.setChecked(bool(self._cfg.get("enable_fallback", True)))
+        layout.addWidget(self.enable_fallback_check)
+
+        self.block_expensive_fallback_check = QCheckBox(
+            "Block fallback to models more expensive than primary"
+        )
+        self.block_expensive_fallback_check.setChecked(
+            bool(self._cfg.get("block_expensive_fallback", True))
+        )
+        layout.addWidget(self.block_expensive_fallback_check)
+
+        day_usd, month_usd = self._usage_store.get_totals()
+        usage_lbl = QLabel(
+            f"Estimated usage so far: today ~${day_usd:.4f} · this month ~${month_usd:.4f} "
+            "(estimates only, not exact billing)."
+        )
+        usage_lbl.setObjectName("mutedLabel")
+        usage_lbl.setWordWrap(True)
+        layout.addWidget(usage_lbl)
+
+        layout.addStretch(1)
+        return tab
+
+    def _build_general_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(10)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.lang_combo = QComboBox()
+        self.lang_combo.addItem("English", "en")
+        self.lang_combo.addItem("Українська", "uk")
+        lidx = self.lang_combo.findData(self._cfg.get("language", "en"))
+        if lidx >= 0:
+            self.lang_combo.setCurrentIndex(lidx)
+        form.addRow("Interface language:", self.lang_combo)
 
         self.hotkey_edit = QLineEdit(str(self._cfg.get("hotkey", "ctrl+alt+e")))
         self.hotkey_edit.setPlaceholderText("ctrl+alt+e")
@@ -199,7 +365,7 @@ class SettingsDialog(QDialog):
         form.addRow("Theme:", self.theme_combo)
 
         self.temp_spin = QDoubleSpinBox()
-        self.temp_spin.setRange(0.0, 1.0)
+        self.temp_spin.setRange(0.0, 2.0)
         self.temp_spin.setSingleStep(0.1)
         self.temp_spin.setDecimals(1)
         self.temp_spin.setValue(float(self._cfg.get("temperature", 0.3)))
@@ -224,24 +390,6 @@ class SettingsDialog(QDialog):
         self.preserve_clipboard_check.setChecked(bool(self._cfg.get("preserve_clipboard", True)))
         layout.addWidget(self.preserve_clipboard_check)
 
-        self.secret_guard_check = QCheckBox(
-            "Warn before sending API keys or tokens to cloud providers"
-        )
-        self.secret_guard_check.setChecked(bool(self._cfg.get("secret_guard", True)))
-        layout.addWidget(self.secret_guard_check)
-
-        self.trust_localhost_check = QCheckBox(
-            "Trust plain HTTP for localhost / 127.0.0.1 endpoints (e.g. Ollama)"
-        )
-        self.trust_localhost_check.setChecked(bool(self._cfg.get("trust_localhost", True)))
-        layout.addWidget(self.trust_localhost_check)
-
-        self.allow_insecure_http_check = QCheckBox(
-            "Allow insecure HTTP for remote OpenAI-compatible endpoints (not recommended)"
-        )
-        self.allow_insecure_http_check.setChecked(bool(self._cfg.get("allow_insecure_http", False)))
-        layout.addWidget(self.allow_insecure_http_check)
-
         self.autostart_check = QCheckBox("Start automatically with Windows (in system tray)")
         self.autostart_check.setChecked(is_autostart_enabled())
         layout.addWidget(self.autostart_check)
@@ -249,10 +397,47 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
         return tab
 
-    # ----- provider switching -----
+    # ----- provider switching & vault -----
+    def _update_vault_status(self, provider_id: str) -> None:
+        if not is_credential_store_available():
+            self.vault_status_label.setText(
+                "OS credential store unavailable — use environment variables."
+            )
+            return
+        try:
+            stored = bool(get_credential(provider_id))
+        except CredentialStoreError as exc:
+            self.vault_status_label.setText(str(exc))
+            return
+        self.vault_status_label.setText(
+            "Key stored securely in Windows Credential Manager."
+            if stored
+            else "No key stored in Windows Credential Manager."
+        )
+
+    def _save_key_to_vault(self) -> None:
+        key = self.api_key_edit.text().strip()
+        if not key:
+            return
+        try:
+            set_credential(self._current_provider, key)
+        except CredentialStoreError as exc:
+            QMessageBox.warning(self, "Credential Store Error", str(exc))
+            return
+        self.api_key_edit.clear()
+        self._update_vault_status(self._current_provider)
+
+    def _delete_key_from_vault(self) -> None:
+        try:
+            delete_credential(self._current_provider)
+        except CredentialStoreError as exc:
+            QMessageBox.warning(self, "Credential Store Error", str(exc))
+            return
+        self.api_key_edit.clear()
+        self._update_vault_status(self._current_provider)
+
     def _save_current_provider_fields(self) -> None:
         pcfg = self._cfg["providers"].setdefault(self._current_provider, {})
-        pcfg["api_key"] = self.api_key_edit.text().strip()
         pcfg["model"] = self.model_combo.currentText().strip()
         fb_raw = self.fallback_edit.text()
         pcfg["fallback_models"] = [m.strip() for m in fb_raw.split(",") if m.strip()]
@@ -268,12 +453,13 @@ class SettingsDialog(QDialog):
         self.base_url_edit.setVisible(show_url)
         self.base_url_edit.setText(str(pcfg.get("base_url", meta["default_base_url"])))
 
-        self.api_key_edit.setText(str(pcfg.get("api_key", "")))
+        self.api_key_edit.clear()
         self.api_key_edit.setPlaceholderText(
             "Optional for local servers (e.g. Ollama)"
             if not meta["key_required"]
-            else f"Enter {meta['name']} API key"
+            else f"Enter new {meta['name']} API key & click Save key"
         )
+        self._update_vault_status(provider_id)
 
         self.model_combo.blockSignals(True)
         self.model_combo.clear()
@@ -320,7 +506,10 @@ class SettingsDialog(QDialog):
             return
         self._save_current_provider_fields()
         pid = self._current_provider
-        pcfg = self._cfg["providers"][pid]
+        pcfg = copy.deepcopy(self._cfg["providers"][pid])
+        typed_key = self.api_key_edit.text().strip()
+        if typed_key:
+            pcfg["api_key"] = typed_key
         timeout_sec = min(float(self.timeout_spin.value()), 25.0)
 
         self.test_btn.setEnabled(False)
@@ -356,19 +545,38 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Invalid Hotkey", str(e))
             return
 
+        # Save any typed API key straight into the OS credential store (fail-closed)
+        typed_key = self.api_key_edit.text().strip()
+        if typed_key:
+            try:
+                set_credential(self._current_provider, typed_key)
+            except CredentialStoreError as exc:
+                QMessageBox.warning(self, "Credential Store Error", str(exc))
+                return
+            self.api_key_edit.clear()
+
         self._save_current_provider_fields()
         self._cfg["active_provider"] = self._current_provider
+        self._cfg["language"] = self.lang_combo.currentData()
         self._cfg["hotkey"] = hotkey
         reply_val = self.reply_combo.currentText()
         self._cfg["reply_language"] = "" if reply_val == "none" else reply_val
         self._cfg["theme"] = self.theme_combo.currentData()
         self._cfg["temperature"] = float(self.temp_spin.value())
+        self._cfg["max_output_tokens"] = int(self.max_tokens_spin.value())
         self._cfg["timeout_sec"] = int(self.timeout_spin.value())
         self._cfg["retries_per_model"] = int(self.retries_spin.value())
         self._cfg["preserve_clipboard"] = self.preserve_clipboard_check.isChecked()
         self._cfg["secret_guard"] = self.secret_guard_check.isChecked()
+        self._cfg["secret_guard_level"] = self.secret_level_combo.currentData()
+        self._cfg["trust_localhost_for_secrets"] = self.trust_localhost_secrets_check.isChecked()
         self._cfg["trust_localhost"] = self.trust_localhost_check.isChecked()
         self._cfg["allow_insecure_http"] = self.allow_insecure_http_check.isChecked()
+        self._cfg["enable_fallback"] = self.enable_fallback_check.isChecked()
+        self._cfg["block_expensive_fallback"] = self.block_expensive_fallback_check.isChecked()
+        self._cfg["max_cost_per_request_usd"] = float(self.per_req_spin.value())
+        self._cfg["daily_budget_usd"] = float(self.daily_budget_spin.value())
+        self._cfg["monthly_budget_usd"] = float(self.monthly_budget_spin.value())
         self.accept()
 
     def done(self, result: int) -> None:

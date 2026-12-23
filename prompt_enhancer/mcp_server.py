@@ -1,8 +1,7 @@
-"""Model Context Protocol (MCP) stdio server for Prompt Enhancer.
+"""Model Context Protocol (MCP) stdio server for Prompt Enhancer 3.0.
 
-Exposes Prompt Enhancer tools, prompts, and sanitized configuration resources over
-newline-delimited JSON-RPC 2.0 on stdin/stdout so other AI assistants and coding
-agents (Antigravity, Claude Desktop, Cursor, Codex) can automate prompt rewriting.
+Exposes Prompt Enhancer tools, modular profiles, Fast/Deep pipeline, and sanitized
+configuration resources over newline-delimited JSON-RPC 2.0 on stdin/stdout.
 """
 
 from __future__ import annotations
@@ -14,116 +13,13 @@ from typing import Any, TextIO
 
 from . import __version__
 from .config import effective_api_key, load_config
-from .prompts import PROMPT_MODES, build_system_prompt
-from .providers import PROVIDER_META, ProviderError, enhance_prompt_detailed
-from .security import detect_secrets, is_local_provider, redact_secrets
+from .pipeline import run_pipeline
+from .profiles import ProfileStore, build_profile_system_prompt
+from .providers import PROVIDER_META, ProviderError
+from .security import detect_secrets, redact_secrets, should_skip_secret_guard
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05",)
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
-
-_MODE_DESCRIPTIONS: dict[str, str] = {
-    "auto": (
-        "Adaptive structure: short plain prompt for simple requests, "
-        "Markdown sections for complex ones."
-    ),
-    "coding": "Tailored for AI coding agents (Goal, Context, Constraints, Acceptance criteria).",
-    "translate": "Faithful technical English translation without adding headings or restructuring.",
-    "concise": "Minimal-token imperative English prompt for maximum token savings.",
-}
-
-_TOOLS: list[dict[str, Any]] = [
-    {
-        "name": "enhance_prompt",
-        "description": (
-            "Rewrite a rough Ukrainian or Russian task description into a clear, structured "
-            "English prompt while preserving code, paths, commands, logs, and quoted text."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "text": {
-                    "type": "string",
-                    "description": "Raw task description in Ukrainian or Russian.",
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": list(PROMPT_MODES.keys()),
-                    "default": "auto",
-                    "description": "Prompt engineering mode preset.",
-                },
-                "reply_language": {
-                    "type": "string",
-                    "enum": ["auto", "Ukrainian", "Russian", "English", "none"],
-                    "default": "auto",
-                    "description": "Target reply language instruction appended to the prompt.",
-                },
-                "provider": {
-                    "type": "string",
-                    "enum": list(PROVIDER_META.keys()),
-                    "description": (
-                        "Optional provider override (defaults to active configured provider)."
-                    ),
-                },
-                "redact_secrets": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": (
-                        "When Secret Guard detects sensitive data for cloud providers, "
-                        "automatically redact it before sending (false = refuse request)."
-                    ),
-                },
-            },
-            "required": ["text"],
-        },
-    },
-    {
-        "name": "scan_secrets",
-        "description": (
-            "Scan text locally for common secret patterns (API keys, private keys, GitHub tokens, "
-            "AWS keys, JWTs) without sending anything to an external LLM."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "text": {"type": "string", "description": "Text to scan locally."},
-                "redact": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Include redacted text in the response.",
-                },
-            },
-            "required": ["text"],
-        },
-    },
-    {
-        "name": "list_modes",
-        "description": "List available prompt engineering mode presets and their descriptions.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "get_provider_status",
-        "description": (
-            "Return sanitized status of configured LLM providers and security settings "
-            "(never exposes API keys)."
-        ),
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-]
-
-_RESOURCES: list[dict[str, Any]] = [
-    {
-        "uri": "prompt-enhancer://config/summary",
-        "name": "Configuration Summary",
-        "description": "Sanitized Prompt Enhancer settings (API keys excluded).",
-        "mimeType": "application/json",
-    },
-    {
-        "uri": "prompt-enhancer://modes",
-        "name": "Prompt Modes",
-        "description": "Available prompt engineering mode presets.",
-        "mimeType": "application/json",
-    },
-]
 
 
 def _jsonrpc_result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
@@ -158,9 +54,12 @@ def _sanitized_config_summary(cfg: dict[str, Any]) -> dict[str, Any]:
     return {
         "version": __version__,
         "active_provider": cfg.get("active_provider", "gemini"),
-        "prompt_mode": cfg.get("prompt_mode", "auto"),
+        "profile_id": cfg.get("profile_id", "general"),
+        "pipeline_mode": cfg.get("pipeline_mode", "fast"),
         "reply_language": cfg.get("reply_language", "auto"),
         "secret_guard": bool(cfg.get("secret_guard", True)),
+        "secret_guard_level": cfg.get("secret_guard_level", "balanced"),
+        "trust_localhost_for_secrets": bool(cfg.get("trust_localhost_for_secrets", False)),
         "preserve_clipboard": bool(cfg.get("preserve_clipboard", True)),
         "trust_localhost": bool(cfg.get("trust_localhost", True)),
         "allow_insecure_http": bool(cfg.get("allow_insecure_http", False)),
@@ -168,55 +67,154 @@ def _sanitized_config_summary(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _modes_payload() -> list[dict[str, str]]:
+def _profiles_payload(store: ProfileStore) -> list[dict[str, Any]]:
     return [
-        {"id": mode_id, "label": label, "description": _MODE_DESCRIPTIONS.get(mode_id, "")}
-        for mode_id, label in PROMPT_MODES.items()
+        {
+            "id": p.id,
+            "name": p.name,
+            "description": p.description,
+            "builtin": p.builtin,
+            "recommended_sections": p.recommended_sections,
+        }
+        for p in store.list_profiles()
     ]
+
+
+_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "enhance_prompt",
+        "description": (
+            "Rewrite a rough Ukrainian or Russian task into a structured English prompt "
+            "using deterministic technical preservation and optional Fast/Deep pipeline."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Raw task in Ukrainian or Russian."},
+                "mode": {
+                    "type": "string",
+                    "description": "Profile ID (or legacy alias: auto, coding, translate, concise).",
+                    "default": "general",
+                },
+                "pipeline_mode": {
+                    "type": "string",
+                    "enum": ["fast", "deep"],
+                    "default": "fast",
+                    "description": "fast (1 call) or deep (2 calls with requirement extraction).",
+                },
+                "reply_language": {
+                    "type": "string",
+                    "enum": ["auto", "Ukrainian", "Russian", "English", "none"],
+                    "default": "auto",
+                    "description": "Reply language instruction appended to the prompt.",
+                },
+                "provider": {
+                    "type": "string",
+                    "enum": list(PROVIDER_META.keys()),
+                    "description": "Optional provider override.",
+                },
+                "redact_secrets": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Automatically redact detected secrets before calling cloud providers "
+                        "(false = refuse request)."
+                    ),
+                },
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "scan_secrets",
+        "description": (
+            "Scan text locally for common secret/PII patterns without calling an external LLM."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Text to scan locally."},
+                "level": {
+                    "type": "string",
+                    "enum": ["balanced", "strict"],
+                    "default": "balanced",
+                },
+                "redact": {"type": "boolean", "default": False},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "list_modes",
+        "description": "List available prompt engineering profiles and descriptions.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_profiles",
+        "description": "List all built-in and custom prompt profiles with metadata.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_provider_status",
+        "description": "Return sanitized provider status and security settings (no API keys).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+_RESOURCES: list[dict[str, Any]] = [
+    {
+        "uri": "prompt-enhancer://config/summary",
+        "name": "Configuration Summary",
+        "description": "Sanitized Prompt Enhancer settings (API keys excluded).",
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "prompt-enhancer://modes",
+        "name": "Prompt Profiles",
+        "description": "Available built-in and custom prompt engineering profiles.",
+        "mimeType": "application/json",
+    },
+]
 
 
 class McpServer:
     """In-process and stdio JSON-RPC 2.0 handler implementing MCP."""
 
-    def __init__(self, config_loader: Callable[[], dict[str, Any]] = load_config) -> None:
+    def __init__(
+        self,
+        config_loader: Callable[[], dict[str, Any]] = load_config,
+        profile_store: ProfileStore | None = None,
+    ) -> None:
         self._config_loader = config_loader
+        self._profile_store = profile_store or ProfileStore()
 
     def handle_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """Handle a single JSON-RPC 2.0 message (returns None for notifications)."""
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
             return _jsonrpc_error(
-                message.get("id") if isinstance(message, dict) else None, -32600, "Invalid Request"
+                message.get("id") if isinstance(message, dict) else None,
+                -32600,
+                "Invalid Request",
             )
 
         method = message.get("method")
-        has_id = "id" in message
+        if "id" not in message:
+            return None
+
         req_id = message.get("id")
         params = message.get("params") if isinstance(message.get("params"), dict) else {}
-
-        if not has_id:
-            # Notifications (e.g. notifications/initialized, notifications/cancelled) get no reply.
-            return None
 
         if method == "initialize":
             client_ver = str(params.get("protocolVersion", DEFAULT_PROTOCOL_VERSION))
             negotiated = (
-                client_ver
-                if client_ver in SUPPORTED_PROTOCOL_VERSIONS
-                else DEFAULT_PROTOCOL_VERSION
+                client_ver if client_ver in SUPPORTED_PROTOCOL_VERSIONS else DEFAULT_PROTOCOL_VERSION
             )
             return _jsonrpc_result(
                 req_id,
                 {
                     "protocolVersion": negotiated,
-                    "capabilities": {
-                        "tools": {},
-                        "prompts": {},
-                        "resources": {},
-                    },
-                    "serverInfo": {
-                        "name": "prompt-enhancer",
-                        "version": __version__,
-                    },
+                    "capabilities": {"tools": {}, "prompts": {}, "resources": {}},
+                    "serverInfo": {"name": "prompt-enhancer", "version": __version__},
                 },
             )
 
@@ -232,24 +230,18 @@ class McpServer:
         if method == "prompts/list":
             prompts = [
                 {
-                    "name": f"enhance-{mode_id}",
-                    "description": _MODE_DESCRIPTIONS.get(mode_id, label),
+                    "name": f"enhance-{p.id}",
+                    "description": p.description,
                     "arguments": [
-                        {
-                            "name": "text",
-                            "description": "Draft task description in Ukrainian or Russian",
-                            "required": True,
-                        },
+                        {"name": "text", "description": "Draft task (UA/RU)", "required": True},
                         {
                             "name": "reply_language",
-                            "description": (
-                                "Reply language (auto, Ukrainian, Russian, English, none)"
-                            ),
+                            "description": "auto, Ukrainian, Russian, English, or none",
                             "required": False,
                         },
                     ],
                 }
-                for mode_id, label in PROMPT_MODES.items()
+                for p in self._profile_store.list_profiles()
             ]
             return _jsonrpc_result(req_id, {"prompts": prompts})
 
@@ -268,8 +260,10 @@ class McpServer:
         name = params.get("name")
         args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
 
-        if name == "list_modes":
-            return _jsonrpc_result(req_id, _tool_text(json.dumps(_modes_payload(), indent=2)))
+        if name in ("list_modes", "list_profiles"):
+            return _jsonrpc_result(
+                req_id, _tool_text(json.dumps(_profiles_payload(self._profile_store), indent=2))
+            )
 
         if name == "get_provider_status":
             cfg = self._config_loader()
@@ -280,13 +274,15 @@ class McpServer:
 
         if name == "scan_secrets":
             text = str(args.get("text", ""))
-            detected = detect_secrets(text)
+            level = str(args.get("level", "balanced") or "balanced")
+            detected = detect_secrets(text, level=level)
             payload: dict[str, Any] = {
                 "has_secrets": bool(detected),
                 "detected": detected,
+                "level": level,
             }
             if args.get("redact"):
-                payload["redacted_text"] = redact_secrets(text)
+                payload["redacted_text"] = redact_secrets(text, level=level)
             return _jsonrpc_result(req_id, _tool_text(json.dumps(payload, indent=2)))
 
         if name == "enhance_prompt":
@@ -301,17 +297,13 @@ class McpServer:
                 req_id, _tool_text("Error: 'text' must not be empty.", is_error=True)
             )
 
-        mode = str(args.get("mode", "auto") or "auto")
-        if mode not in PROMPT_MODES:
-            return _jsonrpc_result(
-                req_id, _tool_text(f"Error: Unknown mode {mode!r}.", is_error=True)
-            )
-
+        cfg = self._config_loader()
+        mode = str(args.get("mode") or cfg.get("profile_id", "general"))
+        pipeline_mode = str(args.get("pipeline_mode") or cfg.get("pipeline_mode", "fast"))
         reply_lang = str(args.get("reply_language", "auto") or "auto")
         if reply_lang == "none":
             reply_lang = ""
 
-        cfg = self._config_loader()
         provider_override = args.get("provider")
         if provider_override is not None:
             provider_override = str(provider_override).strip() or None
@@ -327,11 +319,12 @@ class McpServer:
 
         redacted_types: list[str] = []
         source = raw_text
-        if cfg.get("secret_guard", True) and not is_local_provider(effective_cfg):
-            found = detect_secrets(source)
+        level = str(cfg.get("secret_guard_level", "balanced") or "balanced")
+        if not should_skip_secret_guard(effective_cfg):
+            found = detect_secrets(source, level=level)
             if found:
                 if args.get("redact_secrets", True):
-                    source = redact_secrets(source)
+                    source = redact_secrets(source, level=level)
                     redacted_types = found
                 else:
                     return _jsonrpc_result(
@@ -344,12 +337,14 @@ class McpServer:
                     )
 
         try:
-            result = enhance_prompt_detailed(
+            result = run_pipeline(
                 cfg,
                 source,
                 reply_lang,
-                mode=mode,
+                profile_id=mode,
+                pipeline_mode=pipeline_mode,
                 provider_override=provider_override,
+                profile_store=self._profile_store,
             )
         except ProviderError as e:
             return _jsonrpc_result(req_id, _tool_text(str(e), is_error=True))
@@ -357,10 +352,17 @@ class McpServer:
         meta = {
             "provider": result.provider,
             "model": result.model,
-            "mode": mode,
+            "profile_id": result.profile_id,
+            "pipeline_mode": result.pipeline_mode,
+            "total_calls": result.total_calls,
             "input_tokens": result.input_tokens,
             "output_tokens": result.output_tokens,
+            "estimated_cost_usd": result.estimated_cost_usd,
             "elapsed_sec": round(result.elapsed_sec, 3),
+            "fallback_reason": result.fallback_reason,
+            "ambiguities": result.ambiguities,
+            "assumptions": result.assumptions,
+            "fidelity_warnings": result.fidelity_warnings,
             "redacted_secret_types": redacted_types,
         }
         return _jsonrpc_result(
@@ -378,25 +380,20 @@ class McpServer:
         name = str(params.get("name", ""))
         if not name.startswith("enhance-"):
             return _jsonrpc_error(req_id, -32602, f"Unknown prompt: {name!r}")
-        mode = name.removeprefix("enhance-")
-        if mode not in PROMPT_MODES:
-            return _jsonrpc_error(req_id, -32602, f"Unknown prompt: {name!r}")
-
+        pid = name.removeprefix("enhance-")
+        profile = self._profile_store.get_profile(pid)
         args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
         text = str(args.get("text", ""))
         reply_lang = str(args.get("reply_language", "auto") or "auto")
-        system_prompt = build_system_prompt(reply_lang, mode=mode)
+        system_prompt = build_profile_system_prompt(profile, reply_lang)
         return _jsonrpc_result(
             req_id,
             {
-                "description": _MODE_DESCRIPTIONS.get(mode, PROMPT_MODES[mode]),
+                "description": profile.description,
                 "messages": [
                     {
                         "role": "user",
-                        "content": {
-                            "type": "text",
-                            "text": f"{system_prompt}\n\n---\n\n{text}",
-                        },
+                        "content": {"type": "text", "text": f"{system_prompt}\n\n---\n\n{text}"},
                     }
                 ],
             },
@@ -407,16 +404,12 @@ class McpServer:
         if uri == "prompt-enhancer://config/summary":
             body = json.dumps(_sanitized_config_summary(self._config_loader()), indent=2)
         elif uri == "prompt-enhancer://modes":
-            body = json.dumps(_modes_payload(), indent=2)
+            body = json.dumps(_profiles_payload(self._profile_store), indent=2)
         else:
             return _jsonrpc_error(req_id, -32002, f"Resource not found: {uri!r}")
         return _jsonrpc_result(
             req_id,
-            {
-                "contents": [
-                    {"uri": uri, "mimeType": "application/json", "text": body},
-                ]
-            },
+            {"contents": [{"uri": uri, "mimeType": "application/json", "text": body}]},
         )
 
     def serve_stdio(
