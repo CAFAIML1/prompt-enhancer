@@ -6,6 +6,8 @@
   "prompt_mode": "auto",
   "preserve_clipboard": true,
   "secret_guard": true,
+  "allow_insecure_http": false,
+  "trust_localhost": true,
   "temperature": 0.3,
   "timeout_sec": 20,
   "retries_per_model": 2,

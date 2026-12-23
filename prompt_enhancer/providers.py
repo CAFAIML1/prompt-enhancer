@@ -1,21 +1,26 @@
-"""Modular LLM provider callers with retries, URL validation, and model fallback."""
+"""Modular LLM provider callers powered by httpx with real cancellation and usage tracking."""
 
 from __future__ import annotations
 
-import json
 import os
+import random
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
+import httpx
+
+from .cancellation import CancellationToken, RequestCancelledError
 from .config import ENV_API_KEYS
 from .prompts import build_system_prompt, strip_fences
 
 RETRYABLE_CODES = {429, 500, 502, 503, 504}
 _INVALID_MODEL_CHARS = ("/", "\\", "?", "#")
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_MAX_RETRY_AFTER_SEC = 30.0
+_MAX_BACKOFF_SEC = 15.0
 
 PROVIDER_META: dict[str, dict[str, Any]] = {
     "gemini": {
@@ -72,19 +77,55 @@ PROVIDER_META: dict[str, dict[str, Any]] = {
 }
 
 
+@dataclass(frozen=True)
+class EnhanceResult:
+    """Structured result returned by :func:`enhance_prompt_detailed`."""
+
+    text: str
+    model: str
+    provider: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    elapsed_sec: float = 0.0
+
+
 class ProviderError(RuntimeError):
     """Raised when an LLM provider call fails or returns an invalid response."""
 
-    def __init__(self, message: str, code: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        code: int | None = None,
+        retry_after: float | None = None,
+    ):
         super().__init__(message)
         self.code = code
+        self.retry_after = retry_after
 
 
-def _validate_http_url(url: str) -> str:
-    """Validate that a target URL uses http/https and includes a host."""
+def _validate_http_url(
+    url: str,
+    *,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
+) -> str:
+    """Validate URL scheme and host according to HTTPS-by-default security policy."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ProviderError(f"Invalid endpoint URL (only http/https allowed): {url!r}")
+    if parsed.scheme == "http":
+        host = (parsed.hostname or "").lower()
+        if host in _LOCAL_HOSTS:
+            if not (trust_localhost or allow_insecure_http):
+                raise ProviderError(
+                    "Plain HTTP to localhost is disabled by your security settings. "
+                    "Enable 'Trust localhost HTTP endpoints' or use HTTPS."
+                )
+        elif not allow_insecure_http:
+            raise ProviderError(
+                f"Plain HTTP endpoint rejected for security ({host}). "
+                "Use HTTPS or explicitly enable 'Allow insecure HTTP' in Settings."
+            )
     return url
 
 
@@ -95,9 +136,9 @@ def _sanitize_gemini_model(model: str) -> str:
     return urllib.parse.quote(model, safe="")
 
 
-def _extract_error_detail(raw_body: str) -> str:
+def _extract_error_detail(response: httpx.Response) -> str:
     try:
-        parsed = json.loads(raw_body)
+        parsed = response.json()
         if isinstance(parsed, dict):
             err = parsed.get("error")
             if isinstance(err, dict) and err.get("message"):
@@ -108,7 +149,23 @@ def _extract_error_detail(raw_body: str) -> str:
                 return str(parsed["message"])
     except (ValueError, TypeError):
         pass
-    return raw_body.strip()[:400]
+    return (response.text or "").strip()[:400]
+
+
+def _parse_retry_after(header_value: str | None) -> float | None:
+    if not header_value:
+        return None
+    try:
+        seconds = float(header_value.strip())
+    except ValueError:
+        return None
+    if seconds < 0:
+        return None
+    return min(seconds, _MAX_RETRY_AFTER_SEC)
+
+
+def _to_int_or_none(value: Any) -> int | None:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _post_json(
@@ -117,27 +174,75 @@ def _post_json(
     body: dict[str, Any],
     timeout_sec: float,
     model_label: str,
+    *,
+    cancel_token: CancellationToken | None = None,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
 ) -> dict[str, Any]:
-    _validate_http_url(url)
-    req = urllib.request.Request(  # noqa: S310
+    _validate_http_url(
         url,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", **headers},
-        method="POST",
+        allow_insecure_http=allow_insecure_http,
+        trust_localhost=trust_localhost,
     )
+    if cancel_token is not None:
+        cancel_token.raise_if_cancelled()
+
+    timeout = httpx.Timeout(timeout_sec, connect=min(10.0, timeout_sec))
+    client = httpx.Client(timeout=timeout, follow_redirects=False)
+    closer = client.close
+    if cancel_token is not None:
+        cancel_token.register_closer(closer)
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:  # noqa: S310
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", "replace")
-        detail = _extract_error_detail(raw)
-        raise ProviderError(f"{model_label} API error {e.code}: {detail}", e.code) from None
-    except urllib.error.URLError as e:
-        if isinstance(e.reason, TimeoutError):
-            raise ProviderError(f"{model_label} request timed out", 504) from None
-        raise ProviderError(f"Network error ({model_label}): {e.reason}") from None
-    except TimeoutError:
+        response = client.post(
+            url,
+            json=body,
+            headers={"Content-Type": "application/json", **headers},
+        )
+    except httpx.TimeoutException:
+        if cancel_token is not None and cancel_token.is_cancelled:
+            raise RequestCancelledError("Request cancelled.") from None
         raise ProviderError(f"{model_label} request timed out", 504) from None
+    except httpx.TransportError as e:
+        if cancel_token is not None and cancel_token.is_cancelled:
+            raise RequestCancelledError("Request cancelled.") from None
+        raise ProviderError(f"Network error ({model_label}): {e}") from None
+    finally:
+        if cancel_token is not None:
+            cancel_token.unregister_closer(closer)
+        client.close()
+
+    if cancel_token is not None:
+        cancel_token.raise_if_cancelled()
+
+    if 300 <= response.status_code < 400:
+        raise ProviderError(
+            f"{model_label} returned an unexpected HTTP redirect ({response.status_code}), "
+            "blocked to prevent credential leakage.",
+            response.status_code,
+        )
+
+    if response.status_code >= 400:
+        detail = _extract_error_detail(response)
+        retry_after = (
+            _parse_retry_after(response.headers.get("retry-after"))
+            if response.status_code in (429, 503)
+            else None
+        )
+        raise ProviderError(
+            f"{model_label} API error {response.status_code}: {detail}",
+            response.status_code,
+            retry_after=retry_after,
+        )
+
+    try:
+        data = response.json()
+    except ValueError:
+        raise ProviderError(f"Invalid JSON response from {model_label}.") from None
+
+    if not isinstance(data, dict):
+        raise ProviderError(f"Unexpected JSON payload type from {model_label}.")
+    return data
 
 
 def _call_gemini(
@@ -147,8 +252,13 @@ def _call_gemini(
     source: str,
     temperature: float,
     timeout_sec: float,
-    _base_url: str = "",
-) -> str:
+    base_url: str = "",
+    *,
+    cancel_token: CancellationToken | None = None,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
+) -> tuple[str, int | None, int | None]:
+    del base_url
     safe_model = _sanitize_gemini_model(model)
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
     body = {
@@ -156,16 +266,30 @@ def _call_gemini(
         "contents": [{"role": "user", "parts": [{"text": source}]}],
         "generationConfig": {"temperature": temperature},
     }
-    data = _post_json(url, {"x-goog-api-key": api_key}, body, timeout_sec, f"Gemini ({model})")
+    data = _post_json(
+        url,
+        {"x-goog-api-key": api_key},
+        body,
+        timeout_sec,
+        f"Gemini ({model})",
+        cancel_token=cancel_token,
+        allow_insecure_http=allow_insecure_http,
+        trust_localhost=trust_localhost,
+    )
     try:
         parts = data["candidates"][0]["content"]["parts"]
         text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
     except (KeyError, IndexError, TypeError):
-        reason = data.get("promptFeedback", {}).get("blockReason") or json.dumps(data)[:400]
+        reason = data.get("promptFeedback", {}).get("blockReason") or str(data)[:400]
         raise ProviderError(f"Empty response from Gemini ({model}): {reason}") from None
     if not text.strip():
         raise ProviderError(f"Empty text returned by Gemini ({model})")
-    return text
+    usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
+    return (
+        text,
+        _to_int_or_none(usage.get("promptTokenCount")),
+        _to_int_or_none(usage.get("candidatesTokenCount")),
+    )
 
 
 def _call_openai_chat(
@@ -177,7 +301,11 @@ def _call_openai_chat(
     temperature: float,
     timeout_sec: float,
     label: str,
-) -> str:
+    *,
+    cancel_token: CancellationToken | None = None,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
+) -> tuple[str, int | None, int | None]:
     body = {
         "model": model,
         "messages": [
@@ -186,16 +314,30 @@ def _call_openai_chat(
         ],
         "temperature": temperature,
     }
-    data = _post_json(url, headers, body, timeout_sec, label)
+    data = _post_json(
+        url,
+        headers,
+        body,
+        timeout_sec,
+        label,
+        cancel_token=cancel_token,
+        allow_insecure_http=allow_insecure_http,
+        trust_localhost=trust_localhost,
+    )
     try:
         content = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
-        raise ProviderError(f"Empty response from {label}: {json.dumps(data)[:400]}") from None
+        raise ProviderError(f"Empty response from {label}: {str(data)[:400]}") from None
     if isinstance(content, list):
         content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
     if not str(content).strip():
         raise ProviderError(f"Empty text returned by {label}")
-    return str(content)
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    return (
+        str(content),
+        _to_int_or_none(usage.get("prompt_tokens")),
+        _to_int_or_none(usage.get("completion_tokens")),
+    )
 
 
 def _call_openai(
@@ -205,8 +347,13 @@ def _call_openai(
     source: str,
     temperature: float,
     timeout_sec: float,
-    _base_url: str = "",
-) -> str:
+    base_url: str = "",
+    *,
+    cancel_token: CancellationToken | None = None,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
+) -> tuple[str, int | None, int | None]:
+    del base_url
     return _call_openai_chat(
         "https://api.openai.com/v1/chat/completions",
         {"Authorization": f"Bearer {api_key}"},
@@ -216,6 +363,9 @@ def _call_openai(
         temperature,
         timeout_sec,
         f"OpenAI ({model})",
+        cancel_token=cancel_token,
+        allow_insecure_http=allow_insecure_http,
+        trust_localhost=trust_localhost,
     )
 
 
@@ -227,10 +377,18 @@ def _call_openai_compatible(
     temperature: float,
     timeout_sec: float,
     base_url: str = "",
-) -> str:
+    *,
+    cancel_token: CancellationToken | None = None,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
+) -> tuple[str, int | None, int | None]:
     root = (base_url or PROVIDER_META["openai_compatible"]["default_base_url"]).rstrip("/")
     url = root if root.endswith("/chat/completions") else f"{root}/chat/completions"
-    _validate_http_url(url)
+    _validate_http_url(
+        url,
+        allow_insecure_http=allow_insecure_http,
+        trust_localhost=trust_localhost,
+    )
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     return _call_openai_chat(
         url,
@@ -241,6 +399,9 @@ def _call_openai_compatible(
         temperature,
         timeout_sec,
         f"OpenAI-compatible ({model})",
+        cancel_token=cancel_token,
+        allow_insecure_http=allow_insecure_http,
+        trust_localhost=trust_localhost,
     )
 
 
@@ -251,8 +412,13 @@ def _call_anthropic(
     source: str,
     temperature: float,
     timeout_sec: float,
-    _base_url: str = "",
-) -> str:
+    base_url: str = "",
+    *,
+    cancel_token: CancellationToken | None = None,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
+) -> tuple[str, int | None, int | None]:
+    del base_url
     url = "https://api.anthropic.com/v1/messages"
     headers = {
         "x-api-key": api_key,
@@ -265,19 +431,31 @@ def _call_anthropic(
         "messages": [{"role": "user", "content": source}],
         "temperature": temperature,
     }
-    data = _post_json(url, headers, body, timeout_sec, f"Anthropic ({model})")
+    data = _post_json(
+        url,
+        headers,
+        body,
+        timeout_sec,
+        f"Anthropic ({model})",
+        cancel_token=cancel_token,
+        allow_insecure_http=allow_insecure_http,
+        trust_localhost=trust_localhost,
+    )
     try:
         blocks = data["content"]
         text = "".join(
             b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"
         )
     except (KeyError, TypeError):
-        raise ProviderError(
-            f"Empty response from Anthropic ({model}): {json.dumps(data)[:400]}"
-        ) from None
+        raise ProviderError(f"Empty response from Anthropic ({model}): {str(data)[:400]}") from None
     if not text.strip():
         raise ProviderError(f"Empty text returned by Anthropic ({model})")
-    return text
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    return (
+        text,
+        _to_int_or_none(usage.get("input_tokens")),
+        _to_int_or_none(usage.get("output_tokens")),
+    )
 
 
 _CALLERS = {
@@ -298,6 +476,21 @@ def _resolve_api_key(provider_id: str, pcfg: dict[str, Any]) -> str:
     return ""
 
 
+def _compute_backoff(attempt: int, retry_after: float | None = None) -> float:
+    if retry_after is not None:
+        return retry_after
+    jitter = random.uniform(0.0, 0.4)  # noqa: S311
+    return min(1.0 * (2**attempt) + jitter, _MAX_BACKOFF_SEC)
+
+
+def _sleep_cancellable(delay: float, cancel_token: CancellationToken | None) -> None:
+    if cancel_token is not None:
+        if cancel_token.wait(delay):
+            raise RequestCancelledError("Request cancelled.")
+    else:
+        time.sleep(delay)
+
+
 def _enhance_with_provider(
     provider_id: str,
     pcfg: dict[str, Any],
@@ -308,7 +501,10 @@ def _enhance_with_provider(
     retries_per_model: int,
     on_status: Callable[[str], None] | None = None,
     mode: str = "auto",
-) -> tuple[str, str]:
+    cancel_token: CancellationToken | None = None,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
+) -> EnhanceResult:
     if provider_id not in _CALLERS:
         raise ProviderError(f"Unknown provider: {provider_id}")
     meta = PROVIDER_META[provider_id]
@@ -328,15 +524,34 @@ def _enhance_with_provider(
     system_prompt = build_system_prompt(reply_language, mode=mode)
     caller = _CALLERS[provider_id]
     tries = max(1, int(retries_per_model))
+    started = time.monotonic()
 
     last_err: ProviderError | None = None
     for model in models:
         for attempt in range(tries):
+            if cancel_token is not None:
+                cancel_token.raise_if_cancelled()
             try:
-                raw = caller(
-                    api_key, model, system_prompt, source, temperature, timeout_sec, base_url
+                raw, in_tok, out_tok = caller(
+                    api_key,
+                    model,
+                    system_prompt,
+                    source,
+                    temperature,
+                    timeout_sec,
+                    base_url,
+                    cancel_token=cancel_token,
+                    allow_insecure_http=allow_insecure_http,
+                    trust_localhost=trust_localhost,
                 )
-                return strip_fences(raw), model
+                return EnhanceResult(
+                    text=strip_fences(raw),
+                    model=model,
+                    provider=provider_id,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    elapsed_sec=time.monotonic() - started,
+                )
             except ProviderError as e:
                 last_err = e
                 if e.code == 404:
@@ -348,25 +563,25 @@ def _enhance_with_provider(
                 if on_status:
                     on_status(f"{model} busy ({e.code}), retrying ({attempt + 1}/{tries})...")
                 if attempt < tries - 1:
-                    time.sleep(1.5 * (attempt + 1))
+                    _sleep_cancellable(_compute_backoff(attempt, e.retry_after), cancel_token)
 
     if last_err is None:
         raise ProviderError(f"No response received from {meta['name']}.")
     raise last_err
 
 
-def enhance_prompt(
+def enhance_prompt_detailed(
     cfg: dict[str, Any],
     source: str,
     reply_language: str,
+    *,
     on_status: Callable[[str], None] | None = None,
     mode: str | None = None,
-) -> tuple[str, str]:
-    """Rewrite a rough UA/RU task description into a structured English prompt.
-
-    Returns ``(enhanced_prompt, model_used)``.
-    """
-    provider_id = cfg.get("active_provider", "gemini")
+    provider_override: str | None = None,
+    cancel_token: CancellationToken | None = None,
+) -> EnhanceResult:
+    """Rewrite a UA/RU task description and return structured result with token usage."""
+    provider_id = provider_override or cfg.get("active_provider", "gemini")
     pcfg = cfg.get("providers", {}).get(provider_id, {})
     prompt_mode = mode if mode is not None else str(cfg.get("prompt_mode", "auto"))
     return _enhance_with_provider(
@@ -379,20 +594,46 @@ def enhance_prompt(
         retries_per_model=int(cfg.get("retries_per_model", 2)),
         on_status=on_status,
         mode=prompt_mode,
+        cancel_token=cancel_token,
+        allow_insecure_http=bool(cfg.get("allow_insecure_http", False)),
+        trust_localhost=bool(cfg.get("trust_localhost", True)),
     )
+
+
+def enhance_prompt(
+    cfg: dict[str, Any],
+    source: str,
+    reply_language: str,
+    on_status: Callable[[str], None] | None = None,
+    mode: str | None = None,
+    cancel_token: CancellationToken | None = None,
+) -> tuple[str, str]:
+    """Backwards-compatible wrapper returning ``(enhanced_prompt, model_used)``."""
+    result = enhance_prompt_detailed(
+        cfg,
+        source,
+        reply_language,
+        on_status=on_status,
+        mode=mode,
+        cancel_token=cancel_token,
+    )
+    return result.text, result.model
 
 
 def test_connection(
     provider_id: str,
     provider_cfg: dict[str, Any],
     timeout_sec: float = 15,
+    *,
+    cancel_token: CancellationToken | None = None,
+    allow_insecure_http: bool = False,
+    trust_localhost: bool = True,
 ) -> tuple[str, float]:
     """Verify provider credentials and connectivity using a short sample prompt.
 
     Returns ``(model_used, elapsed_seconds)``.
     """
-    t0 = time.monotonic()
-    _text, model_used = _enhance_with_provider(
+    result = _enhance_with_provider(
         provider_id=provider_id,
         pcfg=provider_cfg,
         source="Привіт, зроби короткий тест",
@@ -400,5 +641,8 @@ def test_connection(
         temperature=0.2,
         timeout_sec=timeout_sec,
         retries_per_model=1,
+        cancel_token=cancel_token,
+        allow_insecure_http=allow_insecure_http,
+        trust_localhost=trust_localhost,
     )
-    return model_used, time.monotonic() - t0
+    return result.model, result.elapsed_sec
